@@ -1,8 +1,8 @@
-﻿import { NextRequest, NextResponse } from 'next/server';
-import { PrismaClient } from '@prisma/client';
+import { NextRequest, NextResponse } from 'next/server';
+import prisma from '@/lib/prisma';
 import { jwtVerify } from 'jose';
+import { validateText, validateId } from '@/lib/validation';
 
-const prisma = new PrismaClient();
 const secretKey = process.env.JWT_SECRET || 'super-secret-fallback-key-change-in-production';
 const key = new TextEncoder().encode(secretKey);
 
@@ -21,11 +21,25 @@ export async function GET(req: NextRequest) {
   const auth = await checkAuth(req);
   if (!auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-  let whereClause = {};
+  const PRE_PHD_CODES = ['PHD101', 'PHD601', 'PHD602', 'PHD211', 'PHD620'];
+
+  let whereClause: any = {};
   if (auth.role === 'COORDINATOR' && auth.schoolId) {
-    whereClause = { department: { schoolId: auth.schoolId } };
+    whereClause = {
+      OR: [
+        { department: { schoolId: auth.schoolId } },
+        { courseCode: { in: PRE_PHD_CODES } },
+        { courseCode: { startsWith: 'PHD' } }
+      ]
+    };
   } else if (auth.role === 'HOD' && auth.departmentId) {
-    whereClause = { departmentId: auth.departmentId };
+    whereClause = {
+      OR: [
+        { departmentId: auth.departmentId },
+        { courseCode: { in: PRE_PHD_CODES } },
+        { courseCode: { startsWith: 'PHD' } }
+      ]
+    };
   }
 
   const courses = await prisma.course.findMany({
@@ -36,7 +50,7 @@ export async function GET(req: NextRequest) {
         select: { scholarCourses: true }
       }
     },
-    orderBy: { createdAt: 'desc' }
+    orderBy: { courseCode: 'asc' }
   });
 
   const departments = await prisma.department.findMany({
@@ -48,7 +62,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   const auth = await checkAuth(req);
-  if (!auth || !['SUPER_ADMIN', 'RDC_ADMIN', 'VC', 'DEAN', 'COORDINATOR', 'HOD'].includes(auth.role as string)) {
+  if (!auth || !['SUPER_ADMIN', 'RDC_ADMIN', 'VC', 'DEAN', 'DEAN_RESEARCH', 'COORDINATOR', 'HOD'].includes(auth.role as string)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -56,16 +70,21 @@ export async function POST(req: NextRequest) {
     const data = await req.json();
     const { courseCode, courseName, status, departmentId } = data;
 
-    if (!courseCode || !courseName || !departmentId) {
-      return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
-    }
+    const codeVal = validateText(courseCode, { fieldName: 'Course Code', maxLength: 30 });
+    if (!codeVal.isValid) return NextResponse.json({ error: codeVal.error }, { status: 400 });
+
+    const nameVal = validateText(courseName, { fieldName: 'Course Name', maxLength: 150 });
+    if (!nameVal.isValid) return NextResponse.json({ error: nameVal.error }, { status: 400 });
+
+    const deptVal = validateId(departmentId, 'Department ID');
+    if (!deptVal.isValid) return NextResponse.json({ error: deptVal.error }, { status: 400 });
 
     const newCourse = await prisma.course.create({
       data: {
-        courseCode,
-        courseName,
+        courseCode: codeVal.value!,
+        courseName: nameVal.value!,
         status: status || 'ACTIVE',
-        departmentId
+        departmentId: deptVal.value!
       }
     });
 

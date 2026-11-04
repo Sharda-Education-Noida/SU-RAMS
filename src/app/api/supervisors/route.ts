@@ -1,8 +1,8 @@
-﻿import { NextRequest, NextResponse } from 'next/server';
-import { PrismaClient } from '@prisma/client';
+import { NextRequest, NextResponse } from 'next/server';
+import prisma from '@/lib/prisma';
 import { jwtVerify } from 'jose';
+import { stripSensitiveUserData, validateId } from '@/lib/validation';
 
-const prisma = new PrismaClient();
 const secretKey = process.env.JWT_SECRET || 'super-secret-fallback-key-change-in-production';
 const key = new TextEncoder().encode(secretKey);
 
@@ -21,13 +21,24 @@ export async function GET(req: NextRequest) {
   const auth = await checkAuth(req);
   if (!auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
+  const rawDeptId = req.nextUrl.searchParams.get('departmentId');
+  let departmentId: string | undefined = undefined;
+
+  if (rawDeptId) {
+    const deptVal = validateId(rawDeptId, 'Department ID');
+    if (!deptVal.isValid) {
+      return NextResponse.json({ error: deptVal.error }, { status: 400 });
+    }
+    departmentId = deptVal.value;
+  }
+
   const supervisors = await prisma.user.findMany({
     where: {
       role: { name: 'SUPERVISOR' },
-      ...(req.nextUrl.searchParams.get('departmentId') ? { departmentId: req.nextUrl.searchParams.get('departmentId')! } : {})
+      ...(departmentId ? { departmentId } : {})
     },
     orderBy: { createdAt: 'desc' }
   });
 
-  return NextResponse.json({ supervisors });
+  return NextResponse.json({ supervisors: stripSensitiveUserData(supervisors) });
 }

@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { PrismaClient } from '@prisma/client';
+import prisma from '@/lib/prisma';
 import { jwtVerify } from 'jose';
 import bcrypt from 'bcryptjs';
+import { validateEmail, validateText, validateId, stripSensitiveUserData } from '@/lib/validation';
 
-const prisma = new PrismaClient();
 const secretKey = process.env.JWT_SECRET || 'super-secret-fallback-key-change-in-production';
 const key = new TextEncoder().encode(secretKey);
 
@@ -21,6 +21,12 @@ async function checkAuth(req: NextRequest) {
 export async function GET(req: NextRequest) {
   const auth = await checkAuth(req);
   if (!auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+  // Only administrative and faculty roles can view user roster
+  const ALLOWED_VIEW_ROLES = ['SUPER_ADMIN', 'ADMIN', 'RDC_ADMIN', 'COORDINATOR', 'DEAN', 'HOD', 'VC', 'DEAN_RESEARCH'];
+  if (!ALLOWED_VIEW_ROLES.includes(auth.role as string)) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  }
 
   const users = await prisma.user.findMany({
     where: {
@@ -45,7 +51,12 @@ export async function GET(req: NextRequest) {
     }
   });
 
-  return NextResponse.json({ users, schools, departments, roles });
+  return NextResponse.json({ 
+    users: stripSensitiveUserData(users), 
+    schools, 
+    departments, 
+    roles 
+  });
 }
 
 export async function POST(req: NextRequest) {
@@ -58,17 +69,30 @@ export async function POST(req: NextRequest) {
     const data = await req.json();
     const { name, email, password, roleId, schoolId, departmentId } = data;
 
-    if (!name || !email || !password || !roleId) {
-      return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
-    }
+    // Strict Input Validation
+    const nameVal = validateText(name, { fieldName: 'Name', minLength: 2, maxLength: 100 });
+    if (!nameVal.isValid) return NextResponse.json({ error: nameVal.error }, { status: 400 });
 
-    const existingUser = await prisma.user.findUnique({ where: { email } });
+    const emailVal = validateEmail(email, 'Email');
+    if (!emailVal.isValid) return NextResponse.json({ error: emailVal.error }, { status: 400 });
+
+    const passwordVal = validateText(password, { fieldName: 'Password', minLength: 6, maxLength: 128 });
+    if (!passwordVal.isValid) return NextResponse.json({ error: passwordVal.error }, { status: 400 });
+
+    const roleIdVal = validateId(roleId, 'Role ID');
+    if (!roleIdVal.isValid) return NextResponse.json({ error: roleIdVal.error }, { status: 400 });
+
+    const safeEmail = emailVal.value!;
+    const safeName = nameVal.value!;
+    const safePassword = passwordVal.value!;
+
+    const existingUser = await prisma.user.findUnique({ where: { email: safeEmail } });
     if (existingUser) {
       return NextResponse.json({ error: 'Email already exists' }, { status: 400 });
     }
 
-    const hashedPassword = await bcrypt.hash(password, 10);
-    const role = await prisma.role.findUnique({ where: { id: roleId } });
+    const hashedPassword = await bcrypt.hash(safePassword, 10);
+    const role = await prisma.role.findUnique({ where: { id: roleIdVal.value! } });
 
     if (!role) {
       return NextResponse.json({ error: 'Invalid role' }, { status: 400 });
@@ -99,7 +123,7 @@ export async function POST(req: NextRequest) {
       const dept = await prisma.department.findUnique({ where: { id: departmentId } });
       finalDepartmentId = departmentId;
       finalSchoolId = dept?.schoolId; // implicitly link to school
-    } else if (role.name === 'VC' || role.name === 'RDC_ADMIN' || role.name === 'SUPER_ADMIN') {
+    } else if (role.name === 'VC' || role.name === 'RDC_ADMIN' || role.name === 'SUPER_ADMIN' || role.name === 'DEAN_RESEARCH') {
       finalSchoolId = null;
       finalDepartmentId = null;
     } else if (role.name === 'SUPERVISOR') {
@@ -112,17 +136,17 @@ export async function POST(req: NextRequest) {
 
     const newUser = await prisma.user.create({
       data: {
-        name,
-        email,
+        name: safeName,
+        email: safeEmail,
         passwordHash: hashedPassword,
-        roleId,
+        roleId: roleIdVal.value!,
         schoolId: finalSchoolId,
         departmentId: finalDepartmentId
       },
       include: { role: true, school: true, department: true }
     });
 
-    return NextResponse.json({ message: 'User created successfully', user: newUser });
+    return NextResponse.json({ message: 'User created successfully', user: stripSensitiveUserData(newUser) });
   } catch (error: any) {
     console.error('Error creating user:', error);
     return NextResponse.json({ error: error.message || 'Internal Server Error' }, { status: 500 });

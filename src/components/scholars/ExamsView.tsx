@@ -1,8 +1,77 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import toast from "react-hot-toast";
 import { Calendar, Clock, BookOpen, Plus, Trash2 } from "lucide-react";
+
+function formatExamDate(dateInput: any): string {
+  if (!dateInput) return "-";
+  const d = new Date(dateInput);
+  if (isNaN(d.getTime())) return String(dateInput);
+  const day = String(d.getUTCDate()).padStart(2, "0");
+  const month = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const year = d.getUTCFullYear();
+  return `${day}/${month}/${year}`;
+}
+
+function to24Hour(timeStr: string): string {
+  if (!timeStr) return "";
+  const trimmed = timeStr.trim();
+  const match24 = trimmed.match(/^([01]?[0-9]|2[0-3]):([0-5][0-9])/);
+  if (match24 && !/am|pm/i.test(trimmed)) {
+    return `${match24[1].padStart(2, "0")}:${match24[2]}`;
+  }
+
+  const match12 = trimmed.match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM|am|pm)$/i);
+  if (match12) {
+    let hours = parseInt(match12[1], 10);
+    const minutes = match12[2];
+    const modifier = match12[3].toUpperCase();
+
+    if (modifier === "PM" && hours < 12) hours += 12;
+    if (modifier === "AM" && hours === 12) hours = 0;
+
+    return `${String(hours).padStart(2, "0")}:${minutes}`;
+  }
+
+  return trimmed;
+}
+
+function to12Hour(timeStr: string): string {
+  if (!timeStr) return "";
+  const trimmed = timeStr.trim();
+  if (/am|pm/i.test(trimmed)) return trimmed;
+
+  const match = trimmed.match(/^([01]?[0-9]|2[0-3]):([0-5][0-9])/);
+  if (match) {
+    let hours = parseInt(match[1], 10);
+    const minutes = match[2];
+    const modifier = hours >= 12 ? "PM" : "AM";
+    hours = hours % 12 || 12;
+    return `${String(hours).padStart(2, "0")}:${minutes} ${modifier}`;
+  }
+  return trimmed;
+}
+
+interface SubFormItem {
+  courseId: string;
+  examType: string;
+  examDate: string;
+  startTime: string;
+  endTime: string;
+  existingExamId?: string;
+}
+
+const SUB_KEYS = ["sub1", "sub2", "sub3", "sub4", "sub5"] as const;
+type SubKey = typeof SUB_KEYS[number];
+
+const defaultSubForms: Record<SubKey, SubFormItem> = {
+  sub1: { courseId: "", examType: "REGULAR", examDate: "", startTime: "10:00 AM", endTime: "01:00 PM" },
+  sub2: { courseId: "", examType: "REGULAR", examDate: "", startTime: "10:00 AM", endTime: "01:00 PM" },
+  sub3: { courseId: "", examType: "REGULAR", examDate: "", startTime: "10:00 AM", endTime: "01:00 PM" },
+  sub4: { courseId: "", examType: "REGULAR", examDate: "", startTime: "10:00 AM", endTime: "01:00 PM" },
+  sub5: { courseId: "", examType: "REGULAR", examDate: "", startTime: "10:00 AM", endTime: "01:00 PM" },
+};
 
 export default function ExamsView({ scholarId, currentUser }: { scholarId: string, currentUser: any }) {
   const [exams, setExams] = useState<any[]>([]);
@@ -10,13 +79,7 @@ export default function ExamsView({ scholarId, currentUser }: { scholarId: strin
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
-  const [formData, setFormData] = useState({
-    courseId: "",
-    examDate: "",
-    startTime: "",
-    endTime: "",
-    examType: "REGULAR"
-  });
+  const [subForms, setSubForms] = useState<Record<SubKey, SubFormItem>>(defaultSubForms);
 
   const [resultModal, setResultModal] = useState<{isOpen: boolean, exam: any}>({isOpen: false, exam: null});
   const [resultForm, setResultForm] = useState({
@@ -70,7 +133,7 @@ export default function ExamsView({ scholarId, currentUser }: { scholarId: strin
   };
 
   const isCoordinator = currentUser?.rawRole === "COORDINATOR" || currentUser?.rawRole === "SUPER_ADMIN";
-  const isRdcMember = ["RDC_ADMIN", "SUPER_ADMIN", "ADMIN", "VC"].includes(currentUser?.rawRole);
+  const isRdcMember = ["RDC_ADMIN", "SUPER_ADMIN", "ADMIN", "VC", "DEAN_RESEARCH"].includes(currentUser?.rawRole);
 
   const [verifyingResultId, setVerifyingResultId] = useState<string | null>(null);
 
@@ -94,27 +157,165 @@ export default function ExamsView({ scholarId, currentUser }: { scholarId: strin
     }
   };
 
-  const fetchExams = async () => {
-    try {
-      const res = await fetch(`/api/scholars/${scholarId}/exams`);
-      if (res.ok) {
-        const data = await res.json();
-        setExams(data.exams || []);
+  const PRE_PHD_DEFINITIONS = [
+    { code: 'PHD101', name: 'Research Methodology', sub: 'Sub 1' },
+    { code: 'PHD601', name: 'Research and Publication Ethics', sub: 'Sub 2' },
+    { code: 'PHD602', name: 'Pedagogy', sub: 'Sub 3' },
+    { code: 'PHD211', name: 'Advanced Independent Study', sub: 'Sub 4' },
+    { code: 'PHD620', name: 'Bioanalytical Technique', sub: 'Sub 5' },
+  ];
+
+  const syncSubForms = (coursesList: any[], examsList: any[]) => {
+    const c101 = coursesList.find(c => c.courseCode === 'PHD101');
+    const c601 = coursesList.find(c => c.courseCode === 'PHD601');
+    const c602 = coursesList.find(c => c.courseCode === 'PHD602');
+    const c211 = coursesList.find(c => c.courseCode === 'PHD211');
+    const c620 = coursesList.find(c => c.courseCode === 'PHD620');
+
+    const defaultCourses: Record<SubKey, any> = {
+      sub1: c101,
+      sub2: c601,
+      sub3: c602,
+      sub4: c211,
+      sub5: c620
+    };
+
+    setSubForms(prev => {
+      const next = { ...prev };
+      SUB_KEYS.forEach(key => {
+        const defaultCourse = defaultCourses[key];
+        const courseId = prev[key].courseId || defaultCourse?.id || "";
+
+        // Find existing scheduled exam for this course
+        const existingExam = examsList.find(e => e.courseId === courseId);
+
+        let examDateStr = prev[key].examDate;
+        let examType = prev[key].examType || "REGULAR";
+        let startTime = prev[key].startTime || "10:00 AM";
+        let endTime = prev[key].endTime || "01:00 PM";
+        let existingExamId: string | undefined = prev[key].existingExamId;
+
+        if (existingExam) {
+          existingExamId = existingExam.id;
+          examType = existingExam.examType || "REGULAR";
+          startTime = existingExam.startTime || "10:00 AM";
+          endTime = existingExam.endTime || "01:00 PM";
+          if (existingExam.examDate) {
+            try {
+              const d = new Date(existingExam.examDate);
+              examDateStr = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+            } catch {}
+          }
+        }
+
+        next[key] = {
+          courseId,
+          examType,
+          examDate: examDateStr,
+          startTime,
+          endTime,
+          existingExamId
+        };
+      });
+      return next;
+    });
+  };
+
+  const handleSubChange = (key: SubKey, field: keyof SubFormItem, val: string) => {
+    setSubForms(prev => {
+      const updated = {
+        ...prev,
+        [key]: {
+          ...prev[key],
+          [field]: val
+        }
+      };
+
+      // If courseId changed, look up if an exam already exists for the newly selected course
+      if (field === "courseId") {
+        const existingExam = exams.find(e => e.courseId === val);
+        if (existingExam) {
+          updated[key].existingExamId = existingExam.id;
+          updated[key].examType = existingExam.examType || "REGULAR";
+          updated[key].startTime = existingExam.startTime || "10:00 AM";
+          updated[key].endTime = existingExam.endTime || "01:00 PM";
+          if (existingExam.examDate) {
+            try {
+              const d = new Date(existingExam.examDate);
+              updated[key].examDate = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+            } catch {}
+          }
+        } else {
+          updated[key].existingExamId = undefined;
+        }
       }
-    } catch (e) {}
+
+      return updated;
+    });
   };
 
   const fetchScholarCourses = async () => {
     try {
-      const res = await fetch(`/api/scholars/${scholarId}`);
+      const [scholarRes, coursesRes] = await Promise.all([
+        fetch(`/api/scholars/${scholarId}`),
+        fetch(`/api/courses`)
+      ]);
+
+      const courseMap = new Map<string, any>();
+
+      // 1. Load courses from global courses directory
+      if (coursesRes.ok) {
+        const cData = await coursesRes.json();
+        if (Array.isArray(cData.courses)) {
+          cData.courses.forEach((c: any) => {
+            if (c?.id) courseMap.set(c.id, c);
+          });
+        }
+      }
+
+      // 2. Load scholar-specific enrolled courses
+      if (scholarRes.ok) {
+        const data = await scholarRes.json();
+        if (data.scholar?.courses) {
+          data.scholar.courses.forEach((sc: any) => {
+            if (sc.course?.id) courseMap.set(sc.course.id, sc.course);
+          });
+        }
+      }
+
+      const allCoursesList = Array.from(courseMap.values());
+      allCoursesList.sort((a, b) => {
+        const isPhdA = (a.courseCode || '').startsWith('PHD');
+        const isPhdB = (b.courseCode || '').startsWith('PHD');
+        if (isPhdA && !isPhdB) return -1;
+        if (!isPhdA && isPhdB) return 1;
+        return (a.courseCode || '').localeCompare(b.courseCode || '');
+      });
+
+      setCourses(allCoursesList);
+      syncSubForms(allCoursesList, exams);
+    } catch (e) {}
+  };
+
+  const fetchExams = async () => {
+    try {
+      const res = await fetch(`/api/scholars/${scholarId}/exams?t=${Date.now()}`, { cache: "no-store" });
       if (res.ok) {
         const data = await res.json();
-        if (data.scholar?.courses) {
-          setCourses(data.scholar.courses.map((c: any) => c.course).filter(Boolean));
-        }
+        const sorted = (data.exams || []).sort((a: any, b: any) => {
+          const timeA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+          const timeB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+          return timeB - timeA;
+        });
+        setExams(sorted);
+        syncSubForms(courses, sorted);
       }
     } catch (e) {}
   };
+
+  // Keep a stable ref so the event listener always calls the latest fetchExams
+  const fetchExamsRef = useRef(fetchExams);
+  useEffect(() => { fetchExamsRef.current = fetchExams; });
 
   useEffect(() => {
     if (scholarId) {
@@ -122,38 +323,69 @@ export default function ExamsView({ scholarId, currentUser }: { scholarId: strin
     }
   }, [scholarId]);
 
-  const [editingExamId, setEditingExamId] = useState<string | null>(null);
+  // Re-fetch when CSV bulk-upload completes (event fired from Header after upload)
+  useEffect(() => {
+    const handleBulkUpdate = () => { fetchExamsRef.current(); };
+    window.addEventListener("exam-csv-updated", handleBulkUpdate);
+    return () => window.removeEventListener("exam-csv-updated", handleBulkUpdate);
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.courseId || !formData.examDate || !formData.startTime || !formData.endTime) {
-      toast.error("Please fill all fields");
+
+    const toSchedule: { subKey: SubKey; item: SubFormItem }[] = [];
+    for (const key of SUB_KEYS) {
+      const item = subForms[key];
+      if (item.courseId && item.examDate) {
+        toSchedule.push({ subKey: key, item });
+      }
+    }
+
+    if (toSchedule.length === 0) {
+      toast.error("Please fill Exam Date for at least one subject to schedule");
       return;
     }
-    
+
     setSubmitting(true);
     try {
-      const url = editingExamId 
-        ? `/api/scholars/${scholarId}/exams/${editingExamId}`
-        : `/api/scholars/${scholarId}/exams`;
-        
-      const res = await fetch(url, {
-        method: editingExamId ? "PUT" : "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(formData)
-      });
-      
-      const data = await res.json();
-      if (res.ok) {
-        toast.success(editingExamId ? "Exam updated successfully" : "Exam scheduled successfully");
-        setFormData({ courseId: "", examDate: "", startTime: "", endTime: "", examType: "REGULAR" });
-        setEditingExamId(null);
+      let savedCount = 0;
+      for (const { item } of toSchedule) {
+        const payload = {
+          courseId: item.courseId,
+          examDate: item.examDate,
+          startTime: to12Hour(item.startTime || "10:00 AM"),
+          endTime: to12Hour(item.endTime || "01:00 PM"),
+          examType: item.examType || "REGULAR"
+        };
+
+        const existingExam = exams.find(e => e.id === item.existingExamId || e.courseId === item.courseId);
+
+        let res;
+        if (existingExam) {
+          res = await fetch(`/api/scholars/${scholarId}/exams/${existingExam.id}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+          });
+        } else {
+          res = await fetch(`/api/scholars/${scholarId}/exams`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+          });
+        }
+
+        if (res.ok) savedCount++;
+      }
+
+      if (savedCount > 0) {
+        toast.success(`Exam schedule saved successfully (${savedCount} subject${savedCount > 1 ? 's' : ''})`);
         fetchExams();
       } else {
-        toast.error(data.error || "Failed to schedule exam");
+        toast.error("Failed to save exam schedule");
       }
     } catch (e) {
-      toast.error("An error occurred");
+      toast.error("An error occurred while saving exam schedule");
     } finally {
       setSubmitting(false);
     }
@@ -162,14 +394,8 @@ export default function ExamsView({ scholarId, currentUser }: { scholarId: strin
   const [deleteModal, setDeleteModal] = useState<{isOpen: boolean, examId: string | null}>({isOpen: false, examId: null});
 
   const handleEditClick = (exam: any) => {
-    setEditingExamId(exam.id);
-    setFormData({
-      courseId: exam.courseId,
-      examDate: new Date(exam.examDate).toISOString().split('T')[0],
-      startTime: exam.startTime,
-      endTime: exam.endTime,
-      examType: exam.examType
-    });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    toast("You can edit the dates and times in the form above.", { icon: "✏️" });
   };
 
   const confirmDelete = (examId: string) => {
@@ -198,70 +424,160 @@ export default function ExamsView({ scholarId, currentUser }: { scholarId: strin
 
   if (loading) return <div className="p-8 text-center text-muted">Loading exams...</div>;
 
+  const prePhdCourses = courses.filter(c => 
+    PRE_PHD_DEFINITIONS.some(p => p.code === c.courseCode) || (c.courseCode && c.courseCode.startsWith('PHD'))
+  );
+  const displayCourseOptions = prePhdCourses.length > 0 ? prePhdCourses : courses;
+
   return (
     <div className="p-6 md:p-8 flex-1 space-y-8">
       <div className="flex items-center justify-between mb-4 border-b border-border pb-2">
-        <h4 className="text-xs font-bold text-muted uppercase tracking-wider">Exams & Assessments</h4>
+        <h4 className="text-xs font-bold text-muted uppercase tracking-wider">Pre Ph.D Course Work</h4>
       </div>
 
-      {isCoordinator && courses.length > 0 && (
-        <form onSubmit={handleSubmit} className="p-6 rounded-[5px] border border-border bg-surface shadow-sm">
-          <div className="flex items-center justify-between mb-4 border-b border-border pb-2">
-            <h4 className="text-xs font-bold text-primary flex items-center gap-2 uppercase tracking-wider">
-              <Plus className="w-4 h-4" /> {editingExamId ? "Edit Scheduled Exam" : "Schedule New Exam"}
-            </h4>
-            {editingExamId && (
-              <button type="button" onClick={() => { setEditingExamId(null); setFormData({ courseId: "", examDate: "", startTime: "", endTime: "", examType: "REGULAR" }); }} className="text-xs text-muted hover:text-foreground underline">Cancel Edit</button>
-            )}
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 mb-6">
+      {isCoordinator && displayCourseOptions.length > 0 && (
+        <form onSubmit={handleSubmit} className="p-6 rounded-[5px] border border-border bg-surface shadow-sm space-y-6">
+          <div className="flex items-center justify-between border-b border-border pb-3">
             <div>
-              <label className="block text-sm font-medium text-foreground mb-1.5">Course *</label>
-              <select required value={formData.courseId} onChange={e => setFormData({...formData, courseId: e.target.value})} className="w-full px-4 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-sm">
-                <option value="">Select Course</option>
-                {courses.map(c => <option key={c.id} value={c.id}>{c.courseCode} - {c.courseName}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-foreground mb-1.5">Exam Type *</label>
-              <select required value={formData.examType} onChange={e => setFormData({...formData, examType: e.target.value})} className="w-full px-4 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-sm">
-                <option value="REGULAR">Regular</option>
-                <option value="RE_EXAM">Re-Exam</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-foreground mb-1.5">Exam Date *</label>
-              <div className="relative">
-                <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" />
-                <input required type="date" value={formData.examDate} onChange={e => setFormData({...formData, examDate: e.target.value})} className="w-full pl-9 pr-4 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-sm" />
-              </div>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-foreground mb-1.5">Start Time *</label>
-              <div className="relative">
-                <Clock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" />
-                <input required type="time" value={formData.startTime} onChange={e => setFormData({...formData, startTime: e.target.value})} className="w-full pl-9 pr-4 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-sm" />
-              </div>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-foreground mb-1.5">End Time *</label>
-              <div className="relative">
-                <Clock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" />
-                <input required type="time" value={formData.endTime} onChange={e => setFormData({...formData, endTime: e.target.value})} className="w-full pl-9 pr-4 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-sm" />
-              </div>
+              <h4 className="text-sm font-bold text-primary flex items-center gap-2 uppercase tracking-wider">
+                <Plus className="w-4 h-4" /> Schedule Pre Ph.D Course Work Exams
+              </h4>
+              <p className="text-xs text-muted mt-0.5">
+                Each subject has its own separate Exam Type, Exam Date, Start Time, and End Time.
+              </p>
             </div>
           </div>
+
+          <div className="space-y-4">
+            {SUB_KEYS.map((subKey, idx) => {
+              const subNum = idx + 1;
+              const item = subForms[subKey];
+              const selectedCourse = displayCourseOptions.find(c => c.id === item.courseId);
+
+              return (
+                <div
+                  key={subKey}
+                  className="p-4 rounded-[5px] border border-border bg-slate-50/60 hover:bg-slate-50 transition-colors shadow-none hover:shadow-sm"
+                >
+                  <div className="flex items-center justify-between mb-3 border-b border-border/50 pb-2">
+                    <div className="flex items-center gap-2">
+                      <span className="px-2.5 py-0.5 rounded-[5px] text-xs font-bold uppercase tracking-wider bg-primary/10 text-primary border border-primary/20">
+                        Sub {subNum}
+                      </span>
+                      <span className="text-xs font-semibold text-foreground">
+                        {selectedCourse ? `${selectedCourse.courseCode} - ${selectedCourse.courseName}` : `Pre Ph.D Subject ${subNum}`}
+                      </span>
+                    </div>
+                    {item.existingExamId && (
+                      <span className="text-[10px] font-bold text-success bg-success-light/30 px-2.5 py-0.5 rounded-[5px] uppercase tracking-wider flex items-center gap-1 border border-success/20">
+                        <span className="w-1.5 h-1.5 rounded-full bg-success"></span> Scheduled
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+                    {/* Subject Code Dropdown */}
+                    <div className="sm:col-span-2 lg:col-span-4">
+                      <label className="block text-xs font-medium text-foreground mb-1">
+                        Sub {subNum} (Subject Code) <span className="text-primary">*</span>
+                      </label>
+                      <select
+                        value={item.courseId}
+                        onChange={e => handleSubChange(subKey, "courseId", e.target.value)}
+                        className="w-full px-3 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-xs font-medium"
+                      >
+                        <option value="">Select Sub {subNum}</option>
+                        {displayCourseOptions.map(c => (
+                          <option key={c.id} value={c.id}>
+                            {c.courseCode} - {c.courseName}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* Exam Type */}
+                    <div className="lg:col-span-2">
+                      <label className="block text-xs font-medium text-foreground mb-1">
+                        Exam Type <span className="text-primary">*</span>
+                      </label>
+                      <select
+                        value={item.examType}
+                        onChange={e => handleSubChange(subKey, "examType", e.target.value)}
+                        className="w-full px-3 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-xs font-medium"
+                      >
+                        <option value="REGULAR">Regular</option>
+                        <option value="RE_EXAM">Re-Exam</option>
+                      </select>
+                    </div>
+
+                    {/* Exam Date */}
+                    <div className="lg:col-span-2">
+                      <label className="block text-xs font-medium text-foreground mb-1">
+                        Exam Date
+                      </label>
+                      <div className="relative">
+                        <Calendar className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted pointer-events-none" />
+                        <input
+                          type="date"
+                          value={item.examDate}
+                          onChange={e => handleSubChange(subKey, "examDate", e.target.value)}
+                          className="w-full pl-8 pr-3 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-xs font-medium"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Start Time */}
+                    <div className="lg:col-span-2">
+                      <label className="block text-xs font-medium text-foreground mb-1">
+                        Start Time
+                      </label>
+                      <div className="relative">
+                        <Clock className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted pointer-events-none" />
+                        <input
+                          type="time"
+                          value={to24Hour(item.startTime)}
+                          onChange={e => handleSubChange(subKey, "startTime", e.target.value)}
+                          className="w-full pl-8 pr-2 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-xs font-medium"
+                        />
+                      </div>
+                    </div>
+
+                    {/* End Time */}
+                    <div className="lg:col-span-2">
+                      <label className="block text-xs font-medium text-foreground mb-1">
+                        End Time
+                      </label>
+                      <div className="relative">
+                        <Clock className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted pointer-events-none" />
+                        <input
+                          type="time"
+                          value={to24Hour(item.endTime)}
+                          onChange={e => handleSubChange(subKey, "endTime", e.target.value)}
+                          className="w-full pl-8 pr-2 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-xs font-medium"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
           <div className="flex justify-end pt-4 border-t border-border">
-            <button type="submit" disabled={submitting} className="px-6 py-2.5 text-sm font-semibold text-white bg-primary hover:bg-primary-hover rounded-[5px] shadow-sm hover:shadow transition-all disabled:opacity-50">
-              {submitting ? 'Scheduling...' : 'Schedule Exam'}
+            <button
+              type="submit"
+              disabled={submitting}
+              className="px-6 py-2.5 text-sm font-semibold text-white bg-primary hover:bg-primary-hover rounded-[5px] shadow-sm hover:shadow transition-all disabled:opacity-50"
+            >
+              {submitting ? 'Saving...' : 'Schedule Exam'}
             </button>
           </div>
         </form>
       )}
 
-      {isCoordinator && courses.length === 0 && (
+      {isCoordinator && displayCourseOptions.length === 0 && (
         <div className="p-4 rounded-[5px] border border-warning/20 bg-warning-light/30 text-sm font-semibold text-foreground">
-          No courses assigned to this scholar. Please assign a course first to schedule an exam.
+          No courses available. Please configure Pre Ph.D courses in the courses directory.
         </div>
       )}
 
@@ -280,9 +596,27 @@ export default function ExamsView({ scholarId, currentUser }: { scholarId: strin
                     <BookOpen className="w-5 h-5" />
                   </div>
                   <div>
-                    <h5 className="text-sm font-bold text-foreground mb-1.5">{exam.course?.courseCode} - {exam.course?.courseName}</h5>
+                    <div className="flex items-center gap-2 mb-1">
+                      {(() => {
+                        const code = exam.course?.courseCode;
+                        const subMap: Record<string, string> = {
+                          PHD101: "Sub 1",
+                          PHD601: "Sub 2",
+                          PHD602: "Sub 3",
+                          PHD211: "Sub 4",
+                          PHD620: "Sub 5"
+                        };
+                        const label = code ? subMap[code] : null;
+                        return label ? (
+                          <span className="px-2 py-0.5 rounded-[5px] text-[10px] font-bold uppercase tracking-wider bg-primary/10 text-primary border border-primary/20">
+                            {label}
+                          </span>
+                        ) : null;
+                      })()}
+                      <h5 className="text-sm font-bold text-foreground">{exam.course?.courseCode} - {exam.course?.courseName}</h5>
+                    </div>
                     <div className="flex items-center gap-3 text-xs text-muted font-medium">
-                      <span className="flex items-center gap-1.5"><Calendar className="w-3 h-3" /> {new Date(exam.examDate).toLocaleDateString()}</span>
+                      <span className="flex items-center gap-1.5"><Calendar className="w-3 h-3" /> {formatExamDate(exam.examDate)}</span>
                       <span className="flex items-center gap-1.5"><Clock className="w-3 h-3" /> {exam.startTime} - {exam.endTime}</span>
                       <span className="font-bold text-primary bg-primary-light px-2 py-0.5 rounded-[5px] uppercase tracking-wider">{exam.examType}</span>
                     </div>

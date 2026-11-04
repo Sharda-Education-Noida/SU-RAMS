@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { PrismaClient } from "@prisma/client";
+import prisma from '@/lib/prisma';
 import { jwtVerify } from "jose";
 
-const prisma = new PrismaClient();
 const secretKey = process.env.JWT_SECRET || "super-secret-fallback-key-change-in-production";
 const key = new TextEncoder().encode(secretKey);
 
@@ -18,24 +17,19 @@ async function checkAuth(req: NextRequest) {
 }
 
 const DEFAULT_DOCUMENTS = [
-  { documentNo: 1,  documentName: "High School Mark-sheet / Certificate" },
-  { documentNo: 2,  documentName: "Intermediate Mark-sheet / Certificate" },
+  { documentNo: 1,  documentName: "High School Mark-sheet & Certificate" },
+  { documentNo: 2,  documentName: "Intermediate Mark-sheet & Certificate" },
   { documentNo: 3,  documentName: "Diploma marksheet/certificate (If Applicable)" },
-  { documentNo: 4,  documentName: "Diploma Degree (If Applicable)" },
-  { documentNo: 5,  documentName: "Diploma marksheet/certificate" },
-  { documentNo: 6,  documentName: "Graduation Mark-sheet (Final Year)" },
-  { documentNo: 7,  documentName: "Graduation Degree" },
-  { documentNo: 8,  documentName: "Post Graduate Mark-sheet (Final Year)" },
-  { documentNo: 9,  documentName: "Post Graduate Degree" },
-  { documentNo: 10, documentName: "M.Phill Mark-sheet (Final Year)" },
-  { documentNo: 11, documentName: "M.Phill Degree" },
-  { documentNo: 12, documentName: "NET / SLET / GATE (with valid score) / any other equivalent certificate with valid score / M.Phil. Certificate from UGC recognized university - if any" },
-  { documentNo: 13, documentName: "NoC from the organization where currently working for Part-Time Ph.D Scholars." },
-  { documentNo: 14, documentName: "School Leaving Certificate / Migration Certificate Original" },
-  { documentNo: 15, documentName: "Change of name - if any" },
-  { documentNo: 16, documentName: "Aadhar Card (Ph.D Scholar)" },
-  { documentNo: 17, documentName: "Filled in Admission Form with photo" },
-  { documentNo: 18, documentName: "4 Passport size Photographs" },
+  { documentNo: 4,  documentName: "Graduation marksheet & certificate (If Applicable)" },
+  { documentNo: 5,  documentName: "Post Graduate Mark-sheet & certificate (If Applicable)" },
+  { documentNo: 6,  documentName: "M.Phill Mark-sheet & Certificate" },
+  { documentNo: 7,  documentName: "NET / SLET / GATE (with valid score) / any other equivalent certificate with valid score - if any" },
+  { documentNo: 8,  documentName: "NoC from the organization where currently working for Part-Time Ph.D Scholars." },
+  { documentNo: 9,  documentName: "School Leaving Certificate / Migration Certificate Original" },
+  { documentNo: 10, documentName: "Change of name - if any" },
+  { documentNo: 11, documentName: "Aadhar Card (Ph.D Scholar)" },
+  { documentNo: 12, documentName: "Filled in Admission Form with photo" },
+  { documentNo: 13, documentName: "1 Passport size Photographs" },
 ];
 
 export async function GET(
@@ -61,6 +55,14 @@ export async function GET(
 
   if (!scholar) {
     return NextResponse.json({ error: "Scholar not found" }, { status: 404 });
+  }
+
+  // IDOR Defense: Scholars / Students can only view their own matriculation records
+  const roleName = auth.role as string;
+  if (roleName === 'SCHOLAR' || roleName === 'STUDENT') {
+    if (scholar.email !== auth.email) {
+      return NextResponse.json({ error: "Forbidden: You cannot access other scholars' documents." }, { status: 403 });
+    }
   }
 
   // Construct matriculation payload to match frontend expectations seamlessly
@@ -170,7 +172,11 @@ export async function POST(
     }
 
     
-    if (undertaking && undertaking.filePath) {
+    if (undertaking === null) {
+      await prisma.undertaking.deleteMany({
+        where: { scholarId }
+      });
+    } else if (undertaking && undertaking.filePath) {
       await prisma.undertaking.upsert({
         where: { scholarId },
         create: {

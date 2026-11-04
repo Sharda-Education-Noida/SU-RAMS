@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { PrismaClient } from '@prisma/client';
+import prisma from '@/lib/prisma';
 import { jwtVerify } from 'jose';
 import bcrypt from 'bcryptjs';
+import { validateEmail, validateText, validateId, stripSensitiveUserData } from '@/lib/validation';
 
-const prisma = new PrismaClient();
 const secretKey = process.env.JWT_SECRET || 'super-secret-fallback-key-change-in-production';
 const key = new TextEncoder().encode(secretKey);
 
@@ -29,7 +29,20 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     const data = await req.json();
     const { name, email, password, roleId, schoolId, departmentId } = data;
 
-    const role = await prisma.role.findUnique({ where: { id: roleId } });
+    // Strict Input Validation
+    const nameVal = validateText(name, { fieldName: 'Name', minLength: 2, maxLength: 100 });
+    if (!nameVal.isValid) return NextResponse.json({ error: nameVal.error }, { status: 400 });
+
+    const emailVal = validateEmail(email, 'Email');
+    if (!emailVal.isValid) return NextResponse.json({ error: emailVal.error }, { status: 400 });
+
+    const roleIdVal = validateId(roleId, 'Role ID');
+    if (!roleIdVal.isValid) return NextResponse.json({ error: roleIdVal.error }, { status: 400 });
+
+    const safeName = nameVal.value!;
+    const safeEmail = emailVal.value!;
+
+    const role = await prisma.role.findUnique({ where: { id: roleIdVal.value! } });
     if (!role) {
       return NextResponse.json({ error: 'Invalid role' }, { status: 400 });
     }
@@ -59,7 +72,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       const dept = await prisma.department.findUnique({ where: { id: departmentId } });
       finalDepartmentId = departmentId;
       finalSchoolId = dept?.schoolId;
-    } else if (role.name === 'VC' || role.name === 'RDC_ADMIN' || role.name === 'SUPER_ADMIN') {
+    } else if (role.name === 'VC' || role.name === 'RDC_ADMIN' || role.name === 'SUPER_ADMIN' || role.name === 'DEAN_RESEARCH') {
       finalSchoolId = null;
       finalDepartmentId = null;
     } else if (role.name === 'SUPERVISOR') {
@@ -71,15 +84,17 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     }
 
     const updateData: any = {
-      name,
-      email,
-      roleId,
+      name: safeName,
+      email: safeEmail,
+      roleId: roleIdVal.value!,
       schoolId: finalSchoolId,
       departmentId: finalDepartmentId
     };
 
     if (password) {
-      updateData.passwordHash = await bcrypt.hash(password, 10);
+      const passwordVal = validateText(password, { fieldName: 'Password', minLength: 6, maxLength: 128 });
+      if (!passwordVal.isValid) return NextResponse.json({ error: passwordVal.error }, { status: 400 });
+      updateData.passwordHash = await bcrypt.hash(passwordVal.value!, 10);
     }
 
     const updatedUser = await prisma.user.update({
@@ -88,7 +103,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       include: { role: true, school: true, department: true }
     });
 
-    return NextResponse.json({ message: 'User updated', user: updatedUser });
+    return NextResponse.json({ message: 'User updated', user: stripSensitiveUserData(updatedUser) });
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }

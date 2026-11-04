@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { PrismaClient } from '@prisma/client';
+import prisma from '@/lib/prisma';
 import { jwtVerify } from 'jose';
+import { validateText, validateId } from '@/lib/validation';
 
-const prisma = new PrismaClient();
 const secretKey = process.env.JWT_SECRET || 'super-secret-fallback-key-change-in-production';
 const key = new TextEncoder().encode(secretKey);
 
@@ -46,7 +46,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   const auth = await checkAuth(req);
-  if (!auth || !['SUPER_ADMIN', 'RDC_ADMIN', 'VC', 'DEAN', 'COORDINATOR'].includes(auth.role as string)) {
+  if (!auth || !['SUPER_ADMIN', 'RDC_ADMIN', 'VC', 'DEAN', 'DEAN_RESEARCH', 'COORDINATOR'].includes(auth.role as string)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -54,16 +54,21 @@ export async function POST(req: NextRequest) {
     const data = await req.json();
     const { departmentCode, departmentName, status, schoolId } = data;
 
-    if (!departmentCode || !departmentName || !schoolId) {
-      return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
-    }
+    const codeVal = validateText(departmentCode, { fieldName: 'Department Code', maxLength: 30 });
+    if (!codeVal.isValid) return NextResponse.json({ error: codeVal.error }, { status: 400 });
+
+    const nameVal = validateText(departmentName, { fieldName: 'Department Name', maxLength: 150 });
+    if (!nameVal.isValid) return NextResponse.json({ error: nameVal.error }, { status: 400 });
+
+    const schoolVal = validateId(schoolId, 'School ID');
+    if (!schoolVal.isValid) return NextResponse.json({ error: schoolVal.error }, { status: 400 });
 
     const newDept = await prisma.department.create({
       data: {
-        departmentCode,
-        departmentName,
+        departmentCode: codeVal.value!,
+        departmentName: nameVal.value!,
         status: status || 'ACTIVE',
-        schoolId
+        schoolId: schoolVal.value!
       }
     });
 

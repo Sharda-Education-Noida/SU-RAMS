@@ -13,6 +13,7 @@ async function main() {
     { name: 'RDC_ADMIN', description: 'RDC level approval and verification' },
     { name: 'SUPERVISOR', description: 'Supervisor for PhD students' },
     { name: 'DEAN', description: 'Head of a School' },
+    { name: 'DEAN_RESEARCH', description: 'Dean Research' },
     { name: 'HOD', description: 'Head of a Department' },
     { name: 'COORDINATOR', description: 'School Coordinator for operations' },
     { name: 'STUDENT', description: 'PhD Student' },
@@ -81,7 +82,33 @@ async function main() {
     },
   })
 
-  // Courses
+  // Courses - Pre Ph.D Course Work
+  const prePhdCourses = [
+    { courseCode: 'PHD101', courseName: 'Research Methodology', credits: 4 },
+    { courseCode: 'PHD601', courseName: 'Research and Publication Ethics', credits: 2 },
+    { courseCode: 'PHD602', courseName: 'Pedagogy', credits: 2 },
+    { courseCode: 'PHD211', courseName: 'Advanced Independent Study', credits: 4 },
+    { courseCode: 'PHD620', courseName: 'Bioanalytical Technique', credits: 4 },
+  ]
+
+  for (const pc of prePhdCourses) {
+    await prisma.course.upsert({
+      where: { courseCode: pc.courseCode },
+      update: {
+        courseName: pc.courseName,
+        credits: pc.credits,
+        status: 'ACTIVE'
+      },
+      create: {
+        courseCode: pc.courseCode,
+        courseName: pc.courseName,
+        credits: pc.credits,
+        departmentId: deptCSE.id,
+        status: 'ACTIVE'
+      }
+    })
+  }
+
   const courseCS101 = await prisma.course.upsert({
     where: { courseCode: 'RM101' },
     update: {},

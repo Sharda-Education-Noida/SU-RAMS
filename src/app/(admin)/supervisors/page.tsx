@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import { Search, UserCheck } from 'lucide-react';
 import { useState, useEffect } from 'react';
@@ -15,7 +15,7 @@ export default function SupervisorsPage() {
     fetch('/api/auth/me')
       .then(res => res.json())
       .then(data => {
-        if (data.rawRole && !['SUPER_ADMIN', 'RDC_ADMIN', 'VC', 'DEAN'].includes(data.rawRole)) {
+        if (data.rawRole && !['SUPER_ADMIN', 'RDC_ADMIN', 'VC', 'DEAN', 'DEAN_RESEARCH'].includes(data.rawRole)) {
           toast.error("You don't have permission to view Supervisors");
           router.replace('/dashboard');
         } else {

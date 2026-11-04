@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { PrismaClient } from '@prisma/client';
+import prisma from '@/lib/prisma';
 import { jwtVerify } from 'jose';
 
-const prisma = new PrismaClient();
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
+
 const secretKey = process.env.JWT_SECRET || 'super-secret-fallback-key-change-in-production';
 const key = new TextEncoder().encode(secretKey);
 
@@ -25,7 +27,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const { id } = await params;
     const exams = await prisma.exam.findMany({
       where: { scholarId: id },
-      include: { course: true, results: true }
+      include: { course: true, results: true },
+      orderBy: { createdAt: 'desc' }
     });
     return NextResponse.json({ exams });
   } catch (error: any) {
@@ -59,6 +62,24 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         createdById: auth.id as string
       }
     });
+
+    // Ensure scholar is enrolled in this course
+    try {
+      const existingEnrollment = await prisma.scholarCourse.findFirst({
+        where: { scholarId: id, courseId }
+      });
+      if (!existingEnrollment) {
+        await prisma.scholarCourse.create({
+          data: {
+            scholarId: id,
+            courseId,
+            status: 'PENDING_VERIFICATION'
+          }
+        });
+      }
+    } catch (e) {
+      // non-blocking
+    }
 
     return NextResponse.json({ message: "Exam scheduled", exam });
   } catch (error: any) {

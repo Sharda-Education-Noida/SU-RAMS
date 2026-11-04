@@ -2,25 +2,72 @@
 
 import { useState, useEffect, useMemo, useCallback, use } from 'react';
 import { useRouter } from 'next/navigation';
+import dynamic from 'next/dynamic';
 import { 
   User, 
   FileCheck, 
   BookOpen, 
   MonitorPlay,
+  ClipboardList,
   Mail,
   Phone,
   Calendar,
   Save,
   ArrowLeft,
   ChevronRight,
-  GraduationCap
+  GraduationCap,
+  AlertCircle,
+  Award
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useLayoutStore } from '@/store/useLayoutStore';
-import MatriculationView from '@/components/scholars/MatriculationView';
-import ExamsView from '@/components/scholars/ExamsView';
-import PresentationView from '@/components/scholars/PresentationView';
 import Link from 'next/link';
+import { COUNTRIES, INDIAN_STATES, RELIGIONS, CATEGORIES, SCHOLAR_STATUSES } from '@/lib/constants';
+
+function TabLoadingSkeleton({ label }: { label: string }) {
+  return (
+    <div className="p-6 md:p-8 space-y-6 animate-pulse" role="status" aria-label={`Loading ${label}`}>
+      <div className="flex items-center justify-between pb-4 border-b border-border">
+        <div className="space-y-2">
+          <div className="h-5 w-48 bg-slate-200 rounded"></div>
+          <div className="h-3 w-64 bg-slate-100 rounded"></div>
+        </div>
+        <div className="h-8 w-28 bg-slate-200 rounded"></div>
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="h-32 bg-slate-100 rounded-[5px] border border-border"></div>
+        <div className="h-32 bg-slate-100 rounded-[5px] border border-border"></div>
+      </div>
+      <div className="h-48 bg-slate-100 rounded-[5px] border border-border"></div>
+      <p className="text-xs text-muted text-center pt-2">Loading {label}...</p>
+    </div>
+  );
+}
+
+const MatriculationView = dynamic(() => import('@/components/scholars/MatriculationView'), {
+  loading: () => <TabLoadingSkeleton label="Matriculation Checklist" />,
+  ssr: false,
+});
+
+const ExamsView = dynamic(() => import('@/components/scholars/ExamsView'), {
+  loading: () => <TabLoadingSkeleton label="Pre Ph.D Course Work" />,
+  ssr: false,
+});
+
+const PresentationView = dynamic(() => import('@/components/scholars/PresentationView'), {
+  loading: () => <TabLoadingSkeleton label="Presentation & Submissions" />,
+  ssr: false,
+});
+
+const SemProgressView = dynamic(() => import('@/components/scholars/SemProgressView'), {
+  loading: () => <TabLoadingSkeleton label="Semester Progress Report" />,
+  ssr: false,
+});
+
+const AwardView = dynamic(() => import('@/components/scholars/AwardView'), {
+  loading: () => <TabLoadingSkeleton label="Award" />,
+  ssr: false,
+});
 
 export default function ScholarDetailsPage({ params }: { params: Promise<{ id: string }> }) {
   const router = useRouter();
@@ -28,7 +75,7 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
   const scholarIdParam = resolvedParams.id;
   const isNew = scholarIdParam === 'new';
 
-  const [activeTab, setActiveTab] = useState<'profile' | 'matriculation' | 'exams' | 'drc-presentation' | 'src-presentation'>('profile');
+  const [activeTab, setActiveTab] = useState<'profile' | 'matriculation' | 'exams' | 'drc-presentation' | 'src-presentation' | 'sem-progress' | 'drc-thesis' | 'src-thesis' | 'award'>('profile');
   const [loading, setLoading] = useState(!isNew);
   const [submitting, setSubmitting] = useState(false);
   
@@ -37,7 +84,91 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
   const [supervisors, setSupervisors] = useState<any[]>([]);
   const [courses, setCourses] = useState<any[]>([]);
   const [currentUser, setCurrentUser] = useState<any>(null);
-  const [scholars, setScholars] = useState<any[]>([]);
+  const [scholarDetails, setScholarDetails] = useState<any>(null);
+  const [hasPendingMatriculationDocs, setHasPendingMatriculationDocs] = useState<boolean>(false);
+  const [hasAwardAlert, setHasAwardAlert] = useState<boolean>(false);
+  const [pendingPresentations, setPendingPresentations] = useState<{
+    'drc-presentation': boolean;
+    'src-presentation': boolean;
+    'drc-thesis': boolean;
+    'src-thesis': boolean;
+  }>({
+    'drc-presentation': false,
+    'src-presentation': false,
+    'drc-thesis': false,
+    'src-thesis': false,
+  });
+
+  const checkPresentationsStatus = useCallback(async (sId: string) => {
+    if (!sId || sId === 'new') return;
+    try {
+      const res = await fetch(`/api/scholars/${sId}/presentations?type=ALL`);
+      if (res.ok) {
+        const data = await res.json();
+        const list: any[] = data.presentations || [];
+        
+        const drcPlanList = list.filter((p: any) => p.type === 'DRC');
+        const srcPlanList = list.filter((p: any) => p.type === 'SRC');
+        const drcThesisList = list.filter((p: any) => p.type === 'DRC_THESIS');
+        const srcThesisList = list.filter((p: any) => p.type === 'SRC_THESIS');
+
+        const isApproved = (presentations: any[]) => 
+          presentations.length > 0 && presentations[0].verificationStatus === 'VERIFIED_RDC';
+
+        setPendingPresentations({
+          'drc-presentation': !isApproved(drcPlanList),
+          'src-presentation': !isApproved(srcPlanList),
+          'drc-thesis': !isApproved(drcThesisList),
+          'src-thesis': !isApproved(srcThesisList),
+        });
+      }
+    } catch {
+      // fallback
+    }
+  }, []);
+
+  const checkMatriculationStatus = useCallback(async (sId: string, scholarMode?: string) => {
+    if (!sId || sId === 'new') return;
+    try {
+      const res = await fetch(`/api/scholars/${sId}/matriculation`);
+      if (res.ok) {
+        const data = await res.json();
+        const docs: any[] = data.matriculation?.documents || [];
+        const mode = data.matriculation?.mode || scholarMode || 'FULL_TIME';
+        const defaultDocs: any[] = data.defaultDocuments || [];
+        const isNocDoc = (doc: any) => doc.documentNo === 8 || doc.documentName?.includes('NoC');
+
+        const totalRequired = mode === 'FULL_TIME'
+          ? defaultDocs.filter((d: any) => !isNocDoc(d)).length
+          : defaultDocs.length;
+
+        const submitted = defaultDocs.filter((defDoc: any) => {
+          if (isNocDoc(defDoc) && mode === 'FULL_TIME') return false;
+          const found = docs.find((d: any) => 
+            (d.documentNo === defDoc.documentNo || d.documentName === defDoc.documentName) && !!d.filePath
+          );
+          return !!found;
+        }).length;
+
+        setHasPendingMatriculationDocs(submitted < totalRequired);
+      }
+    } catch {
+      // fallback
+    }
+  }, []);
+
+  const checkAwardStatus = useCallback(async (sId: string) => {
+    if (!sId || sId === 'new') return;
+    try {
+      const res = await fetch(`/api/scholars/${sId}/award`);
+      if (res.ok) {
+        const data = await res.json();
+        setHasAwardAlert(Boolean(data.award?.has50DaysAlert || data.award?.isExpired));
+      }
+    } catch {
+      // fallback
+    }
+  }, []);
 
   const initialForm = useMemo(() => ({
     id: '',
@@ -47,7 +178,11 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
     lastName: '',
     email: '',
     phone: '',
-    country: '',
+    country: 'India',
+    state: '',
+    religion: '',
+    category: '',
+    isEws: false,
     dateOfBirth: '',
     gender: '',
     address: '',
@@ -66,13 +201,12 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
 
   const fetchDependencies = async () => {
     try {
-      const [schoolsRes, deptsRes, authRes, coursesRes, supRes, scholarsRes] = await Promise.all([
+      const [schoolsRes, deptsRes, authRes, coursesRes, supRes] = await Promise.all([
         fetch('/api/schools'),
         fetch('/api/departments'),
         fetch('/api/auth/me'),
         fetch('/api/courses'),
-        fetch('/api/supervisors'),
-        fetch('/api/scholars')
+        fetch('/api/supervisors')
       ]);
       
       if (schoolsRes.ok) setSchools((await schoolsRes.json()).schools || []);
@@ -80,7 +214,6 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
       if (authRes.ok) setCurrentUser(await authRes.json());
       if (coursesRes.ok) setCourses((await coursesRes.json()).courses || []);
       if (supRes.ok) setSupervisors((await supRes.json()).supervisors || []);
-      if (scholarsRes.ok) setScholars((await scholarsRes.json()).scholars || []);
     } catch (e) {
       console.error(e);
     }
@@ -94,6 +227,7 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
       
       if (res.ok && data.scholar) {
         const fullScholar = data.scholar;
+        setScholarDetails(fullScholar);
         setFormData({
           id: fullScholar.id,
           scholarId: fullScholar.scholarId,
@@ -102,7 +236,11 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
           lastName: fullScholar.lastName,
           email: fullScholar.email,
           phone: fullScholar.phone || '',
-          country: fullScholar.country || '',
+          country: fullScholar.country || 'India',
+          state: fullScholar.state || '',
+          religion: fullScholar.religion || '',
+          category: fullScholar.category || '',
+          isEws: Boolean(fullScholar.isEws),
           dateOfBirth: fullScholar.dateOfBirth ? new Date(fullScholar.dateOfBirth).toISOString().split('T')[0] : '',
           gender: fullScholar.gender || '',
           address: fullScholar.address || '',
@@ -113,6 +251,9 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
           supervisorId: fullScholar.supervisor?.supervisorId ? String(fullScholar.supervisor.supervisorId) : '',
           courseIds: fullScholar.courses?.map((c: any) => String(c.courseId)) || []
         });
+        checkMatriculationStatus(fullScholar.id, fullScholar.mode);
+        checkPresentationsStatus(fullScholar.id);
+        checkAwardStatus(fullScholar.id);
       } else {
         toast.error('Failed to load scholar details');
         router.push('/scholars');
@@ -141,7 +282,11 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
     setHeader(
       title,
       subtitle,
-      <Link href="/scholars" className="px-4 py-2.5 rounded-[5px] hover:bg-slate-200 bg-slate-100 text-slate-700 font-semibold text-sm transition-colors flex items-center gap-2">
+      <Link 
+        href="/scholars" 
+        className="px-4 py-2.5 rounded-[5px] hover:bg-slate-200 bg-slate-100 text-slate-700 font-semibold text-sm transition-colors flex items-center gap-2"
+        aria-label="Back to Scholars list"
+      >
         <ArrowLeft className="w-4 h-4" />
         Back to Scholars
       </Link>
@@ -189,17 +334,50 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
     }
   };
 
+  const isScholar = currentUser?.rawRole === 'STUDENT' || currentUser?.rawRole === 'SCHOLAR';
+  const canEditProfile = !isScholar && ['SUPER_ADMIN', 'RDC_ADMIN', 'COORDINATOR'].includes(currentUser?.rawRole);
+  const isRdcMember = !isScholar && ['SUPER_ADMIN', 'ADMIN', 'VC', 'RDC_ADMIN', 'DEAN_RESEARCH'].includes(currentUser?.rawRole);
+
+  const isProfileApproved = !isNew && (
+    scholarDetails?.supervisor?.status === 'VERIFIED_RDC' &&
+    (scholarDetails?.courses?.length > 0 
+      ? scholarDetails.courses.every((c: any) => c.status === 'VERIFIED_RDC') 
+      : true)
+  );
+  const hasPendingProfileApproval = !isNew && Boolean(formData.id) && !isProfileApproved;
+
+  const handleVerifyAssignment = async (stage: string) => {
+    try {
+      const res = await fetch(`/api/scholars/${formData.id}/assignments/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stage })
+      });
+      if (res.ok) {
+        toast.success(`Assignments verified by RDC!`);
+        fetchScholar();
+        fetchDependencies();
+      } else {
+        toast.error(`Verification failed`);
+      }
+    } catch(e) {}
+  };
+
   const navItems = [
     { id: 'profile', icon: <User className="w-4 h-4" />, label: 'Profile Details' },
     { id: 'matriculation', icon: <FileCheck className="w-4 h-4" />, label: 'Matriculation Checklist' },
-    { id: 'exams', icon: <BookOpen className="w-4 h-4" />, label: 'Exams' },
-    { id: 'drc-presentation', icon: <MonitorPlay className="w-4 h-4" />, label: 'DRC Presentation' },
-    { id: 'src-presentation', icon: <MonitorPlay className="w-4 h-4" />, label: 'SRC Presentation' },
+    { id: 'exams', icon: <BookOpen className="w-4 h-4" />, label: 'Pre Ph.D Course Work' },
+    { id: 'drc-presentation', icon: <MonitorPlay className="w-4 h-4" />, label: 'DRC Presentation', subtitle: 'Research Plan Approval' },
+    { id: 'src-presentation', icon: <MonitorPlay className="w-4 h-4" />, label: 'SRC Presentation', subtitle: 'Research Plan Approval' },
+    { id: 'sem-progress', icon: <ClipboardList className="w-4 h-4" />, label: 'Sem Progress Report', subtitle: 'Sem Registration Form' },
+    { id: 'drc-thesis', icon: <MonitorPlay className="w-4 h-4" />, label: 'DRC Presentation', subtitle: 'Thesis Submission' },
+    { id: 'src-thesis', icon: <MonitorPlay className="w-4 h-4" />, label: 'SRC Presentation', subtitle: 'Thesis Submission' },
+    { id: 'award', icon: <Award className="w-4 h-4" />, label: 'Award' },
   ] as const;
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-20">
+      <div className="flex items-center justify-center py-20" role="status" aria-label="Loading scholar details">
         <div className="text-muted text-sm">Loading scholar details...</div>
       </div>
     );
@@ -211,14 +389,23 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
       {/* Sidebar Navigation */}
       <div className="w-full md:w-64 shrink-0">
         <div className="bg-surface rounded-[5px] border border-border shadow-sm p-3 sticky top-6">
-          <nav className="flex flex-col gap-1">
+          <nav className="flex flex-col gap-1" aria-label="Scholar Sections Navigation">
             {navItems.map((item) => {
               const isDisabled = !formData.id && item.id !== 'profile';
+              const isPresPending = item.id in pendingPresentations && pendingPresentations[item.id as keyof typeof pendingPresentations];
+              const showAlert = 
+                (item.id === 'profile' && hasPendingProfileApproval) ||
+                (item.id === 'matriculation' && hasPendingMatriculationDocs) ||
+                (item.id === 'award' && hasAwardAlert) ||
+                Boolean(isPresPending);
+
               return (
                 <button
                   key={item.id}
                   disabled={isDisabled}
                   onClick={() => !isDisabled && setActiveTab(item.id)}
+                  aria-label={`Switch to ${item.label} tab`}
+                  aria-current={activeTab === item.id ? 'page' : undefined}
                   className={`
                     w-full flex items-center gap-3 px-3 py-2.5 rounded-[5px] text-sm font-medium transition-colors
                     ${activeTab === item.id 
@@ -231,9 +418,28 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
                   <span className={`${activeTab === item.id ? 'text-primary' : 'text-slate-400'}`}>
                     {item.icon}
                   </span>
-                  <span className="flex-1 text-left">{item.label}</span>
+                  <div className="flex-1 text-left flex flex-col min-w-0">
+                    <span className="truncate">{item.label}</span>
+                    {'subtitle' in item && item.subtitle && (
+                      <span className={`text-[11px] font-normal leading-tight ${activeTab === item.id ? 'text-primary/80 font-medium' : 'text-slate-400'}`}>
+                        {item.subtitle}
+                      </span>
+                    )}
+                  </div>
+                  {showAlert && (
+                    <span 
+                      className="flex items-center gap-1.5 shrink-0 ml-auto" 
+                      title={`${item.label} not approved / pending`}
+                    >
+                      <span className="relative flex h-2.5 w-2.5">
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
+                        <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-600"></span>
+                      </span>
+                      <AlertCircle className="w-4 h-4 text-red-600 animate-pulse" />
+                    </span>
+                  )}
                   {activeTab === item.id && (
-                    <ChevronRight className="w-4 h-4 ml-auto" />
+                    <ChevronRight className={`w-4 h-4 ${showAlert ? 'ml-1.5' : 'ml-auto'}`} />
                   )}
                 </button>
               );
@@ -260,19 +466,70 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
           
           {activeTab === 'profile' && (
             <form onSubmit={handleSubmit} className="flex flex-col h-full">
-              <div className="p-6 md:p-8 space-y-8 flex-1">
+              <fieldset disabled={!canEditProfile} className="contents">
+                <div className="p-6 md:p-8 space-y-8 flex-1">
+                
+                {/* Profile Details Not Approved Alert Banner */}
+                {hasPendingProfileApproval && (
+                  <div className="p-4 rounded-[5px] bg-red-50 border border-red-200 flex items-start justify-between gap-4 shadow-2xs">
+                    <div className="flex items-start gap-3">
+                      <div className="w-8 h-8 rounded-full bg-red-100 flex items-center justify-center text-red-600 shrink-0 mt-0.5">
+                        <AlertCircle className="w-5 h-5 text-red-600 animate-pulse" />
+                      </div>
+                      <div>
+                        <h4 className="text-sm font-bold text-red-900 flex items-center gap-2">
+                          Profile Details Not Approved
+                          <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded bg-red-200/80 text-red-800 tracking-wider">
+                            Pending Verification
+                          </span>
+                        </h4>
+                        <p className="text-xs text-red-700 mt-1 leading-relaxed">
+                          Course and supervisor assignments for this scholar are awaiting official verification and approval by RDC Admin.
+                        </p>
+                      </div>
+                    </div>
+
+                    {isRdcMember && (formData.supervisorId || (formData.courseIds && formData.courseIds.length > 0)) && (
+                      <button 
+                        type="button"
+                        onClick={() => handleVerifyAssignment('RDC')}
+                        className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-[5px] shadow-sm transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer"
+                      >
+                        Verify as RDC Admin
+                      </button>
+                    )}
+                  </div>
+                )}
                 
                 {/* Academic Identity */}
                 <div className="space-y-4">
                   <h4 className="text-xs font-bold text-muted uppercase tracking-wider border-b border-border pb-2">Academic Identity</h4>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                     <div>
-                      <label className="block text-sm font-medium text-foreground mb-1.5">Scholar ID *</label>
-                      <input required type="text" value={formData.scholarId} onChange={(e) => setFormData({ ...formData, scholarId: e.target.value })} placeholder="e.g. STU1004" className="w-full px-4 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-sm" />
+                      <label htmlFor="scholarId" className="block text-sm font-medium text-foreground mb-1.5">System ID *</label>
+                      <input 
+                        id="scholarId"
+                        name="scholarId"
+                        required 
+                        type="text" 
+                        value={formData.scholarId} 
+                        onChange={(e) => setFormData({ ...formData, scholarId: e.target.value })} 
+                        placeholder="e.g. STU1004" 
+                        className="w-full px-4 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-sm" 
+                      />
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-foreground mb-1.5">Enrollment Number *</label>
-                      <input required type="text" value={formData.enrollmentNumber} onChange={(e) => setFormData({ ...formData, enrollmentNumber: e.target.value })} placeholder="e.g. ENR-2026-001" className="w-full px-4 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-sm" />
+                      <label htmlFor="enrollmentNumber" className="block text-sm font-medium text-foreground mb-1.5">Roll No. *</label>
+                      <input 
+                        id="enrollmentNumber"
+                        name="enrollmentNumber"
+                        required 
+                        type="text" 
+                        value={formData.enrollmentNumber} 
+                        onChange={(e) => setFormData({ ...formData, enrollmentNumber: e.target.value })} 
+                        placeholder="e.g. 20261234" 
+                        className="w-full px-4 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-sm" 
+                      />
                     </div>
                   </div>
                 </div>
@@ -282,52 +539,183 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
                   <h4 className="text-xs font-bold text-muted uppercase tracking-wider border-b border-border pb-2">Personal Information</h4>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                     <div>
-                      <label className="block text-sm font-medium text-foreground mb-1.5">First Name *</label>
-                      <input required type="text" value={formData.firstName} onChange={(e) => setFormData({ ...formData, firstName: e.target.value })} placeholder="First Name" className="w-full px-4 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-sm" />
+                      <label htmlFor="firstName" className="block text-sm font-medium text-foreground mb-1.5">First Name *</label>
+                      <input 
+                        id="firstName"
+                        name="firstName"
+                        required 
+                        type="text" 
+                        value={formData.firstName} 
+                        onChange={(e) => setFormData({ ...formData, firstName: e.target.value })} 
+                        placeholder="First Name" 
+                        className="w-full px-4 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-sm" 
+                      />
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-foreground mb-1.5">Last Name *</label>
-                      <input required type="text" value={formData.lastName} onChange={(e) => setFormData({ ...formData, lastName: e.target.value })} placeholder="Last Name" className="w-full px-4 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-sm" />
+                      <label htmlFor="lastName" className="block text-sm font-medium text-foreground mb-1.5">Last Name *</label>
+                      <input 
+                        id="lastName"
+                        name="lastName"
+                        required 
+                        type="text" 
+                        value={formData.lastName} 
+                        onChange={(e) => setFormData({ ...formData, lastName: e.target.value })} 
+                        placeholder="Last Name" 
+                        className="w-full px-4 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-sm" 
+                      />
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-foreground mb-1.5">Email *</label>
+                      <label htmlFor="email" className="block text-sm font-medium text-foreground mb-1.5">Email *</label>
                       <div className="relative">
-                        <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
-                        <input required type="email" value={formData.email} onChange={(e) => setFormData({ ...formData, email: e.target.value })} placeholder="scholar@domain.edu" className="w-full pl-9 pr-4 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-sm" />
+                        <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" />
+                        <input 
+                          id="email"
+                          name="email"
+                          required 
+                          type="email" 
+                          value={formData.email} 
+                          onChange={(e) => setFormData({ ...formData, email: e.target.value })} 
+                          placeholder="scholar@domain.edu" 
+                          className="w-full pl-9 pr-4 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-sm" 
+                        />
                       </div>
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-foreground mb-1.5">Phone</label>
+                      <label htmlFor="phone" className="block text-sm font-medium text-foreground mb-1.5">Phone</label>
                       <div className="relative">
-                        <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
-                        <input type="tel" value={formData.phone} onChange={(e) => setFormData({ ...formData, phone: e.target.value })} placeholder="+91 98765 43210" className="w-full pl-9 pr-4 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-sm" />
+                        <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" />
+                        <input 
+                          id="phone"
+                          name="phone"
+                          type="tel" 
+                          value={formData.phone} 
+                          onChange={(e) => setFormData({ ...formData, phone: e.target.value })} 
+                          placeholder="+91 98765 43210" 
+                          className="w-full pl-9 pr-4 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-sm" 
+                        />
                       </div>
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-foreground mb-1.5">Country</label>
-                      <select value={formData.country} onChange={(e) => setFormData({ ...formData, country: e.target.value })} className="w-full px-4 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-sm">
+                      <label htmlFor="country" className="block text-sm font-medium text-foreground mb-1.5">Country</label>
+                      <select 
+                        id="country"
+                        name="country"
+                        value={formData.country} 
+                        onChange={(e) => {
+                          const newCountry = e.target.value;
+                          setFormData({ 
+                            ...formData, 
+                            country: newCountry,
+                            state: newCountry === 'India' ? formData.state : '' 
+                          });
+                        }} 
+                        className="w-full px-4 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-sm"
+                      >
                         <option value="">Select Country</option>
-                        <option value="India">India</option>
-                        <option value="United States">United States</option>
-                        <option value="United Kingdom">United Kingdom</option>
-                        <option value="Other">Other</option>
+                        {COUNTRIES.map(c => <option key={c} value={c}>{c}</option>)}
                       </select>
                     </div>
+
+                    {formData.country === 'India' ? (
+                      <div>
+                        <label htmlFor="state" className="block text-sm font-medium text-foreground mb-1.5">State (India)</label>
+                        <select 
+                          id="state"
+                          name="state"
+                          value={formData.state} 
+                          onChange={(e) => setFormData({ ...formData, state: e.target.value })} 
+                          className="w-full px-4 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-sm"
+                        >
+                          <option value="">Select State</option>
+                          {INDIAN_STATES.map(s => <option key={s} value={s}>{s}</option>)}
+                        </select>
+                      </div>
+                    ) : (
+                      <div>
+                        <label htmlFor="state" className="block text-sm font-medium text-foreground mb-1.5">State / Province</label>
+                        <input 
+                          id="state"
+                          name="state"
+                          type="text" 
+                          value={formData.state} 
+                          onChange={(e) => setFormData({ ...formData, state: e.target.value })} 
+                          placeholder="State / Province" 
+                          className="w-full px-4 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-sm" 
+                        />
+                      </div>
+                    )}
+
                     <div>
-                      <label className="block text-sm font-medium text-foreground mb-1.5">Gender</label>
-                      <select value={formData.gender} onChange={(e) => setFormData({ ...formData, gender: e.target.value })} className="w-full px-4 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-sm">
+                      <label htmlFor="religion" className="block text-sm font-medium text-foreground mb-1.5">Religion</label>
+                      <select 
+                        id="religion"
+                        name="religion"
+                        value={formData.religion} 
+                        onChange={(e) => setFormData({ ...formData, religion: e.target.value })} 
+                        className="w-full px-4 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-sm"
+                      >
+                        <option value="">Select Religion</option>
+                        {RELIGIONS.map(r => <option key={r} value={r}>{r}</option>)}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label htmlFor="category" className="block text-sm font-medium text-foreground mb-1.5">Category</label>
+                      <select 
+                        id="category"
+                        name="category"
+                        value={formData.category} 
+                        onChange={(e) => setFormData({ ...formData, category: e.target.value })} 
+                        className="w-full px-4 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-sm"
+                      >
+                        <option value="">Select Category</option>
+                        {CATEGORIES.map(cat => <option key={cat} value={cat}>{cat}</option>)}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label htmlFor="gender" className="block text-sm font-medium text-foreground mb-1.5">Gender</label>
+                      <select 
+                        id="gender"
+                        name="gender"
+                        value={formData.gender} 
+                        onChange={(e) => setFormData({ ...formData, gender: e.target.value })} 
+                        className="w-full px-4 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-sm"
+                      >
                         <option value="">Select Gender</option>
                         <option value="Male">Male</option>
                         <option value="Female">Female</option>
                         <option value="Other">Other</option>
                       </select>
                     </div>
+
                     <div>
-                      <label className="block text-sm font-medium text-foreground mb-1.5">Date of Birth</label>
+                      <label htmlFor="dateOfBirth" className="block text-sm font-medium text-foreground mb-1.5">Date of Birth</label>
                       <div className="relative">
                         <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" />
-                        <input type="date" value={formData.dateOfBirth} onChange={(e) => setFormData({ ...formData, dateOfBirth: e.target.value })} className="w-full pl-9 pr-4 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-sm" />
+                        <input 
+                          id="dateOfBirth"
+                          name="dateOfBirth"
+                          type="date" 
+                          value={formData.dateOfBirth} 
+                          onChange={(e) => setFormData({ ...formData, dateOfBirth: e.target.value })} 
+                          className="w-full pl-9 pr-4 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-sm" 
+                        />
                       </div>
+                    </div>
+
+                    <div className="md:col-span-2 pt-1">
+                      <label htmlFor="isEws" className="inline-flex items-center gap-2.5 cursor-pointer select-none text-sm font-medium text-foreground bg-background/50 hover:bg-background border border-border px-3.5 py-2.5 rounded-[5px] transition-colors">
+                        <input 
+                          id="isEws"
+                          name="isEws"
+                          type="checkbox" 
+                          checked={formData.isEws} 
+                          onChange={(e) => setFormData({ ...formData, isEws: e.target.checked })} 
+                          className="w-4 h-4 rounded text-primary border-border focus:ring-primary/20 cursor-pointer"
+                        />
+                        <span>EWS (Economically Weaker Section)</span>
+                      </label>
                     </div>
                   </div>
                 </div>
@@ -337,8 +725,10 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
                   <h4 className="text-xs font-bold text-muted uppercase tracking-wider border-b border-border pb-2">Academic Placement</h4>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                     <div>
-                      <label className="block text-sm font-medium text-foreground mb-1.5">School *</label>
+                      <label htmlFor="schoolId" className="block text-sm font-medium text-foreground mb-1.5">School *</label>
                       <select 
+                        id="schoolId"
+                        name="schoolId"
                         required 
                         value={formData.schoolId} 
                         onChange={(e) => setFormData({ ...formData, schoolId: e.target.value })} 
@@ -350,8 +740,15 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
                       </select>
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-foreground mb-1.5">Department *</label>
-                      <select required value={formData.departmentId} onChange={(e) => setFormData({ ...formData, departmentId: e.target.value })} className="w-full px-4 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-sm">
+                      <label htmlFor="departmentId" className="block text-sm font-medium text-foreground mb-1.5">Department *</label>
+                      <select 
+                        id="departmentId"
+                        name="departmentId"
+                        required 
+                        value={formData.departmentId} 
+                        onChange={(e) => setFormData({ ...formData, departmentId: e.target.value })} 
+                        className="w-full px-4 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-sm"
+                      >
                         <option value="">Select Department</option>
                         {departments.filter(d => !formData.schoolId || d.schoolId === formData.schoolId).map(d => (
                           <option key={d.id} value={d.id}>{d.departmentName}</option>
@@ -359,64 +756,47 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
                       </select>
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-foreground mb-1.5">Program Name</label>
-                      <input type="text" value={formData.program} onChange={(e) => setFormData({ ...formData, program: e.target.value })} placeholder="e.g. Ph.D. in AI" className="w-full px-4 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-sm" />
+                      <label htmlFor="program" className="block text-sm font-medium text-foreground mb-1.5">Program Name</label>
+                      <input 
+                        id="program"
+                        name="program"
+                        type="text" 
+                        value={formData.program} 
+                        onChange={(e) => setFormData({ ...formData, program: e.target.value })} 
+                        placeholder="e.g. Ph.D. in AI" 
+                        className="w-full px-4 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-sm" 
+                      />
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-foreground mb-1.5">Status</label>
-                      <select value={formData.status} onChange={(e) => setFormData({ ...formData, status: e.target.value })} className="w-full px-4 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-sm">
-                        <option value="ACTIVE">Active</option>
-                        <option value="INACTIVE">Inactive</option>
-                        <option value="GRADUATED">Graduated</option>
-                        <option value="SUSPENDED">Suspended</option>
+                      <label htmlFor="status" className="block text-sm font-medium text-foreground mb-1.5">Status</label>
+                      <select 
+                        id="status"
+                        name="status"
+                        value={formData.status} 
+                        onChange={(e) => setFormData({ ...formData, status: e.target.value })} 
+                        className="w-full px-4 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-sm"
+                      >
+                        {SCHOLAR_STATUSES.map(st => (
+                          <option key={st.value} value={st.value}>{st.label}</option>
+                        ))}
                       </select>
                     </div>
 
                     {/* Supervisor Assignment */}
                     {(() => {
-                      const currentScholar = scholars.find((s: any) => s.id === formData.id);
-                      const dept = departments.find(d => d.id === formData.departmentId);
-                      const hasHod = dept?._count?.users > 0;
-
-                      const hodVerified = currentScholar?.verifications?.find((v: any) => v.stage === 'HOD');
-                      const deanVerified = currentScholar?.verifications?.find((v: any) => v.stage === 'DEAN');
-                      const isVerified = deanVerified && (!hasHod || hodVerified);
-
+                      const currentScholar = scholarDetails;
                       const isCoordinator = currentUser?.rawRole === 'COORDINATOR';
-                      const isRdcMember = ['SUPER_ADMIN', 'ADMIN', 'VC', 'RDC_ADMIN'].includes(currentUser?.rawRole);
-                      
-                      if (!isCoordinator && !isRdcMember) {
-                        return null;
-                      }
 
                       if (!isCoordinator) {
                         const currentCourseId = formData.courseIds?.[0];
                         const currentCourse = courses.find(c => c.id === currentCourseId);
                         const currentSupervisor = supervisors.find(s => s.id === formData.supervisorId);
-                        
-                        const handleVerifyAssignment = async (stage: string) => {
-                          try {
-                            const res = await fetch(`/api/scholars/${formData.id}/assignments/verify`, {
-                              method: 'POST',
-                              headers: { 'Content-Type': 'application/json' },
-                              body: JSON.stringify({ stage })
-                            });
-                            if (res.ok) {
-                              toast.success(`Assignments verified!`);
-                              fetchDependencies();
-                            } else {
-                              toast.error(`Verification failed`);
-                            }
-                          } catch(e) {}
-                        };
 
                         const currentStatus = currentScholar?.supervisor?.status;
                         const canVerifyRdc = isRdcMember && currentStatus !== 'VERIFIED_RDC';
-
                         const stageName = 'RDC';
 
-                        let displayStatus = currentStatus || 'UNASSIGNED';
-                        if (currentStatus === 'VERIFIED_RDC') displayStatus = 'VERIFIED RDC';
+                        let displayStatus = currentStatus === 'VERIFIED_RDC' ? 'VERIFIED BY RDC' : (currentStatus ? 'PENDING RDC VERIFICATION' : 'UNASSIGNED');
 
                         return (
                           <div className="md:col-span-2 mt-2 space-y-4">
@@ -432,7 +812,7 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
                                     onClick={() => handleVerifyAssignment(stageName)}
                                     className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-[5px] shadow-sm transition-colors"
                                   >
-                                    Verify as {stageName}
+                                    Verify as RDC Admin
                                   </button>
                                 )}
                               </div>
@@ -457,69 +837,60 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
                       
                       return (
                         <div className="md:col-span-2 mt-2 space-y-4">
-                        <div className="p-5 rounded-[5px] border border-blue-100 bg-blue-50/50">
-                          <h4 className="text-sm font-bold text-slate-800 mb-3">Course Assignment</h4>
-                          <div className="relative">
-                            <label className="block text-sm font-medium text-slate-600 mb-1.5">Assign Course</label>
-                            <select 
-                              value={formData.courseIds?.[0] || ''} 
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                setFormData({ ...formData, courseIds: val ? [val] : [] });
-                              }}
-                              disabled={!isVerified}
-                              className={`w-full px-4 py-2 rounded-[5px] border ${!isVerified ? 'border-gray-200 bg-gray-100 text-gray-400 cursor-not-allowed' : 'border-blue-200 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20'} text-sm`}
-                            >
-                              <option value="">-- Select Course --</option>
-                              {courses
-                                .filter(c => c.departmentId === formData.departmentId)
-                                .map(c => <option key={c.id} value={c.id}>{c.courseCode} - {c.courseName}</option>)}
-                            </select>
-                            {!isVerified && (
-                              <p className="text-xs text-orange-600 mt-2 font-medium flex items-center gap-1">
-                                <span className="w-1.5 h-1.5 rounded-full bg-orange-500 inline-block"></span>
-                                Assignment locked: Requires {hasHod ? 'both HOD and Dean' : 'Dean'} verification first.
-                              </p>
-                            )}
+                          <div className="p-5 rounded-[5px] border border-blue-100 bg-blue-50/50">
+                            <h4 className="text-sm font-bold text-slate-800 mb-3">Course Assignment</h4>
+                            <div className="relative">
+                              <label htmlFor="assignCourseSelect" className="block text-sm font-medium text-slate-600 mb-1.5">Assign Course</label>
+                              <select 
+                                id="assignCourseSelect"
+                                name="assignCourseSelect"
+                                value={formData.courseIds?.[0] || ''} 
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setFormData({ ...formData, courseIds: val ? [val] : [] });
+                                }}
+                                className="w-full px-4 py-2 rounded-[5px] border border-blue-200 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-sm"
+                              >
+                                <option value="">-- Select Course --</option>
+                                {courses
+                                  .filter(c => c.departmentId === formData.departmentId || (c.courseCode && c.courseCode.startsWith('PHD')))
+                                  .map(c => <option key={c.id} value={c.id}>{c.courseCode} - {c.courseName}</option>)}
+                              </select>
+                            </div>
                           </div>
-                        </div>
 
-                        <div className="p-5 rounded-[5px] border border-blue-100 bg-blue-50/50">
-                          <h4 className="text-sm font-bold text-slate-800 mb-3">Supervisor Assignment</h4>
-                          <div className="relative">
-                            <label className="block text-sm font-medium text-slate-600 mb-1.5">Assign Supervisor</label>
-                            <select 
-                              value={formData.supervisorId || ''} 
-                              onChange={(e) => setFormData({ ...formData, supervisorId: e.target.value })} 
-                              disabled={!isVerified}
-                              className={`w-full px-4 py-2 rounded-[5px] border ${!isVerified ? 'border-gray-200 bg-gray-100 text-gray-400 cursor-not-allowed' : 'border-blue-200 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20'} text-sm`}
-                            >
-                              <option value="">-- Select Supervisor --</option>
-                              {supervisors
-                                .filter(s => !formData.departmentId || s.departmentId === formData.departmentId)
-                                .map(s => <option key={s.id} value={s.id}>{s.name} ({s.email})</option>)}
-                            </select>
-                            {!isVerified && (
-                              <p className="text-xs text-orange-600 mt-2 font-medium flex items-center gap-1">
-                                <span className="w-1.5 h-1.5 rounded-full bg-orange-500 inline-block"></span>
-                                Assignment locked: Requires {hasHod ? 'both HOD and Dean' : 'Dean'} verification first.
-                              </p>
-                            )}
+                          <div className="p-5 rounded-[5px] border border-blue-100 bg-blue-50/50">
+                            <h4 className="text-sm font-bold text-slate-800 mb-3">Supervisor Assignment</h4>
+                            <div className="relative">
+                              <label htmlFor="assignSupervisorSelect" className="block text-sm font-medium text-slate-600 mb-1.5">Assign Supervisor</label>
+                              <select 
+                                id="assignSupervisorSelect"
+                                name="assignSupervisorSelect"
+                                value={formData.supervisorId || ''} 
+                                onChange={(e) => setFormData({ ...formData, supervisorId: e.target.value })} 
+                                className="w-full px-4 py-2 rounded-[5px] border border-blue-200 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-sm"
+                              >
+                                <option value="">-- Select Supervisor --</option>
+                                {supervisors
+                                  .filter(s => !formData.departmentId || s.departmentId === formData.departmentId)
+                                  .map(s => <option key={s.id} value={s.id}>{s.name} ({s.email})</option>)}
+                              </select>
+                            </div>
                           </div>
-                        </div>
                         </div>
                       );
                     })()}
 
                   </div>
                 </div>
-
               </div>
+            </fieldset>
               <div className="px-6 md:px-8 py-5 border-t border-border bg-background/50 flex justify-end shrink-0">
-                {['SUPER_ADMIN', 'RDC_ADMIN', 'COORDINATOR'].includes(currentUser?.rawRole) && (
+                {canEditProfile && (
                   <button
                     type="submit"
                     disabled={submitting}
+                    aria-label="Save profile details"
                     className="inline-flex items-center gap-2 px-6 py-2.5 text-sm font-semibold text-white bg-primary hover:bg-primary-hover rounded-[5px] shadow-sm hover:shadow transition-all disabled:opacity-50"
                   >
                     <Save className="w-4 h-4" />
@@ -531,16 +902,63 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
           )}
 
           {activeTab === 'matriculation' && (
-            <MatriculationView scholarId={formData.id} />
+            <MatriculationView 
+              scholarId={formData.id || scholarIdParam} 
+              onDocumentsChange={() => checkMatriculationStatus(formData.id || scholarIdParam, scholarDetails?.mode)}
+            />
           )}
           {activeTab === 'exams' && (
-            <ExamsView scholarId={formData.id} currentUser={currentUser} />
+            <ExamsView scholarId={formData.id || scholarIdParam} currentUser={currentUser} />
           )}
           {activeTab === 'drc-presentation' && (
-            <PresentationView scholarId={formData.id!} currentUser={currentUser} type="DRC" />
+            <PresentationView 
+              scholarId={formData.id || scholarIdParam} 
+              currentUser={currentUser} 
+              type="DRC" 
+              onPresentationChange={() => checkPresentationsStatus(formData.id || scholarIdParam)}
+            />
           )}
           {activeTab === 'src-presentation' && (
-            <PresentationView scholarId={formData.id!} currentUser={currentUser} type="SRC" />
+            <PresentationView 
+              scholarId={formData.id || scholarIdParam} 
+              currentUser={currentUser} 
+              type="SRC" 
+              subtitle="Research Plan Approval" 
+              onPresentationChange={() => checkPresentationsStatus(formData.id || scholarIdParam)}
+            />
+          )}
+          {activeTab === 'sem-progress' && (
+            <SemProgressView scholarId={formData.id || scholarIdParam} currentUser={currentUser} />
+          )}
+          {activeTab === 'drc-thesis' && (
+            <PresentationView 
+              scholarId={formData.id || scholarIdParam} 
+              currentUser={currentUser} 
+              type="DRC_THESIS" 
+              subtitle="Thesis Submission" 
+              onPresentationChange={() => checkPresentationsStatus(formData.id || scholarIdParam)}
+            />
+          )}
+          {activeTab === 'src-thesis' && (
+            <PresentationView 
+              scholarId={formData.id || scholarIdParam} 
+              currentUser={currentUser} 
+              type="SRC_THESIS" 
+              subtitle="Thesis Submission" 
+              onPresentationChange={() => checkPresentationsStatus(formData.id || scholarIdParam)}
+            />
+          )}
+          {activeTab === 'award' && (
+            <AwardView 
+              scholarId={formData.id || scholarIdParam} 
+              currentUser={currentUser} 
+              scholarDetails={scholarDetails}
+              onScholarUpdate={() => {
+                fetchScholar();
+                checkAwardStatus(formData.id || scholarIdParam);
+              }}
+              onAlertChange={(alertActive) => setHasAwardAlert(alertActive)}
+            />
           )}
 
         </div>

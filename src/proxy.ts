@@ -5,6 +5,16 @@ import { jwtVerify } from 'jose';
 const secretKey = process.env.JWT_SECRET || 'super-secret-fallback-key-change-in-production';
 const key = new TextEncoder().encode(secretKey);
 
+function applySecurityHeaders(response: NextResponse): NextResponse {
+  // OWASP Standard Security Headers
+  response.headers.set('X-Frame-Options', 'SAMEORIGIN');
+  response.headers.set('X-Content-Type-Options', 'nosniff');
+  response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  response.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  response.headers.set('X-XSS-Protection', '1; mode=block');
+  return response;
+}
+
 export async function proxy(request: NextRequest) {
   const token = request.cookies.get('auth-token')?.value;
   const { pathname } = request.nextUrl;
@@ -17,17 +27,17 @@ export async function proxy(request: NextRequest) {
     if (pathname === '/login' && token) {
       try {
         await jwtVerify(token, key);
-        return NextResponse.redirect(new URL('/dashboard', request.url));
+        return applySecurityHeaders(NextResponse.redirect(new URL('/dashboard', request.url)));
       } catch (err) {
         // Token invalid, let them proceed to login
       }
     }
-    return NextResponse.next();
+    return applySecurityHeaders(NextResponse.next());
   }
 
   // Protect all other routes
   if (!token) {
-    return NextResponse.redirect(new URL('/login', request.url));
+    return applySecurityHeaders(NextResponse.redirect(new URL('/login', request.url)));
   }
 
   try {
@@ -35,16 +45,7 @@ export async function proxy(request: NextRequest) {
     
     // Ensure dashboard directs to role-based dashboard if accessing generic /dashboard
     if (pathname === '/dashboard') {
-      // Just a placeholder generic dashboard for now, could redirect based on role
-      return NextResponse.next();
-    }
-
-    // RBAC: Example protecting /admin paths
-    if (pathname.startsWith('/admin') && payload.role !== 'SUPER_ADMIN') {
-      // In our current setup, we put schools/courses/etc under /(admin)
-      // We will refine this routing later, but for now allow them if they are authenticated
-      // to not break the UI while we migrate.
-      // return NextResponse.redirect(new URL('/unauthorized', request.url));
+      return applySecurityHeaders(NextResponse.next());
     }
 
     // Pass the payload details to the headers so server components/actions can read them
@@ -54,14 +55,15 @@ export async function proxy(request: NextRequest) {
     if (payload.schoolId) requestHeaders.set('x-user-school', payload.schoolId as string);
     if (payload.departmentId) requestHeaders.set('x-user-department', payload.departmentId as string);
 
-    return NextResponse.next({
+    const response = NextResponse.next({
       request: {
         headers: requestHeaders,
       },
     });
+    return applySecurityHeaders(response);
   } catch (error) {
     console.error('Invalid token:', error);
-    return NextResponse.redirect(new URL('/login', request.url));
+    return applySecurityHeaders(NextResponse.redirect(new URL('/login', request.url)));
   }
 }
 
@@ -73,7 +75,8 @@ export const config = {
      * - _next/static (static files)
      * - _next/image (image optimization files)
      * - favicon.ico, sitemap.xml, robots.txt (metadata files)
+     * - static assets (.svg, .png, .jpg, .jpeg, .gif, .webp, .csv)
      */
-    '/((?!api/auth|_next/static|_next/image|favicon.ico|sitemap.xml|robots.txt).*)',
+    '/((?!api/auth|_next/static|_next/image|favicon.ico|sitemap.xml|robots.txt|.*\\.(?:svg|png|jpg|jpeg|gif|webp|csv)$).*)',
   ],
 };

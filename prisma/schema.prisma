@@ -9,7 +9,7 @@ datasource db {
 
 model Role {
   id          String   @id @default(cuid())
-  name        String   @unique // SUPER_ADMIN, VC, RDC_ADMIN, SUPERVISOR, DEAN, HOD, COORDINATOR, SCHOLAR
+  name        String   @unique // SUPER_ADMIN, VC, RDC_ADMIN, SUPERVISOR, DEAN, DEAN_RESEARCH, HOD, COORDINATOR, SCHOLAR
   description String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -118,6 +118,10 @@ model Scholar {
   email              String    @unique
   phone              String?
   country            String?
+  state              String?
+  religion           String?
+  category           String?
+  isEws              Boolean   @default(false)
   dateOfBirth        DateTime?
   gender             String?
   address            String?
@@ -235,7 +239,7 @@ model ScholarDocument {
   verificationStatus String    @default("PENDING_VERIFICATION")
   verifiedById       String?
   verifiedAt         DateTime?
-  remarks            String?
+  remarks            String?   @db.Text
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 
@@ -288,14 +292,18 @@ model Presentation {
   synopsisUrl        String?
   momUrl             String?
   documentsUrl       String?
+  thesisUrl          String?
+  researchArticles   String?   @db.Text
+  conferencePresentations String? @db.Text
   externalExperts    String?   @db.Text
   researchNominees   String?   @db.Text
   nomineesStatus     String    @default("APPROVED_BY_VC") // PENDING, APPROVED_BY_VC
   vcExperts          String?   @db.Text
   presentationDate   String?
   presentationTime   String?
+  researchTitle      String?   @db.Text
   result             String?
-  remarks            String?
+  remarks            String?   @db.Text
   verificationStatus String    @default("PENDING") // PENDING, VERIFIED_RDC
   verifiedById       String?
   verifiedAt         DateTime?

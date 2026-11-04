@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { PrismaClient } from '@prisma/client';
+import prisma from '@/lib/prisma';
 import { jwtVerify } from 'jose';
 
-const prisma = new PrismaClient();
 const secretKey = process.env.JWT_SECRET || 'super-secret-fallback-key-change-in-production';
 const key = new TextEncoder().encode(secretKey);
 
@@ -31,14 +30,18 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       where: { id: presentationId },
       data: {
         synopsisUrl: data.synopsisUrl !== undefined ? data.synopsisUrl : undefined,
-        momUrl: data.momUrl !== undefined ? data.momUrl : undefined,
+        momUrl: data.momUrl !== undefined ? data.momUrl : (data.thesisUrl !== undefined ? data.thesisUrl : undefined),
         documentsUrl: data.documentsUrl !== undefined ? data.documentsUrl : undefined,
+        thesisUrl: data.thesisUrl !== undefined ? data.thesisUrl : undefined,
+        researchArticles: data.researchArticles !== undefined ? data.researchArticles : undefined,
+        conferencePresentations: data.conferencePresentations !== undefined ? data.conferencePresentations : undefined,
         externalExperts: data.externalExperts !== undefined ? data.externalExperts : undefined,
         researchNominees: data.researchNominees !== undefined ? data.researchNominees : undefined,
         nomineesStatus: data.nomineesStatus !== undefined ? data.nomineesStatus : undefined,
         vcExperts: data.vcExperts !== undefined ? data.vcExperts : undefined,
         presentationDate: data.presentationDate !== undefined ? data.presentationDate : undefined,
         presentationTime: data.presentationTime !== undefined ? data.presentationTime : undefined,
+        researchTitle: data.researchTitle !== undefined ? data.researchTitle : undefined,
         result: data.result !== undefined ? data.result : undefined,
         remarks: data.remarks !== undefined ? data.remarks : undefined
       }
@@ -46,6 +49,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
 
     return NextResponse.json({ message: "Presentation updated", presentation });
   } catch (error: any) {
+    console.error("Error in PUT presentation:", error);
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }

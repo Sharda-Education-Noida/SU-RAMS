@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { jwtVerify } from 'jose';
-import { PrismaClient } from '@prisma/client';
+import prisma from '@/lib/prisma';
 
-const prisma = new PrismaClient();
 const secretKey = process.env.JWT_SECRET || 'super-secret-fallback-key-change-in-production';
 const key = new TextEncoder().encode(secretKey);
 
@@ -27,6 +26,7 @@ export async function GET(request: NextRequest) {
       'RDC_ADMIN': 'RDC Member',
       'SUPERVISOR': 'Supervisor',
       'DEAN': 'Dean',
+      'DEAN_RESEARCH': 'Dean Research',
       'HOD': 'Head of Department',
       'COORDINATOR': 'Coordinator',
       'SCHOLAR': 'Ph.D. Scholar'

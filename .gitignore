@@ -5,25 +5,70 @@
 /.pnp
 .pnp.js
 
-# testing
-/coverage
-/.cache
-/.next
-/.claude
-/.agents
-/.windsurf
-# next.js
+# next.js & build outputs
 /.next/
 /out/
+/build/
+/dist/
+*.tsbuildinfo
+next-env.d.ts
 
-# production
-/build
+# testing, test scripts & temporary development routes
+/coverage
+/scripts/
+/src/app/api/test-rate-limit/
+scratch*
+test_*.*
+test-*.*
+verify_*.*
+verify-*.*
+e2e_*.*
+e2e-*.*
+audit_*.*
+audit-*.*
+check_*.*
+check-*.*
+update_*.*
+update-*.*
+simulate_*.*
+temp_*.*
+temp-*.*
+load_test*.*
+benchmark*.*
+*.tmp
+*.orig
+*.rej
+*.patch
+*.diff
 
-# misc
+# python development & scratch
+*.py
+*.pyc
+__pycache__/
+
+# AI agents & assistants cache/metadata/prompt files
+/.cache
+/.agents
+/.claude
+/.windsurf
+/.gemini
+/.cursor
+.cursorrules
+/.trae
+/.antigravity
+skills-lock.json
+CLAUDE.md
+AGENTS.md
+
+# misc & OS
 .DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini
 *.pem
 
-# debug
+# debug & logs
+*.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
@@ -35,29 +80,41 @@ pnpm-debug.log*
 .env.development.local
 .env.test.local
 .env.production.local
+.env*.local
+.env.backup
+!.env.example
 
-# vercel
-.vercel
-
-# typescript
-*.tsbuildinfo
-next-env.d.ts
-
-# prisma
+# prisma & local databases
 /src/generated/prisma
 *.sqlite
 *.sqlite-journal
+*.db
+*.db-journal
+*.sql
+*.dump
+*.sql_dump
+*.backup
+*.bak
+
+# vercel & turborepo
+.vercel
+.turbo
 
 # Editor directories and files
-.idea
-.vscode
+.idea/
+.vscode/
 *.suo
 *.ntvs*
 *.njsproj
 *.sln
 *.sw?
-# uploaded files
+
+# user uploaded files (keep directory via .gitkeep)
 public/uploads/*
 !public/uploads/.gitkeep
 
-
+# Sample templates & temporary spreadsheets (generated dynamically on the client)
+/public/samples/
+*.xlsx
+*.xls
+*.csv

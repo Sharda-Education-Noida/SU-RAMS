@@ -1,22 +1,41 @@
 import { NextResponse } from 'next/server';
-import { PrismaClient } from '@prisma/client';
+import prisma from '@/lib/prisma';
 import bcrypt from 'bcryptjs';
 import { signToken } from '@/lib/jwt';
+import { createRateLimiter } from '@/lib/rateLimit';
+import { validateEmail, validateText } from '@/lib/validation';
 
-// Initialize Prisma directly for now (in production, use a singleton lib/prisma.ts)
-const prisma = new PrismaClient();
+const loginLimiter = createRateLimiter({ intervalMs: 60 * 1000 });
 
 export async function POST(request: Request) {
   try {
+    // Rate Limiting: 10 login attempts per minute per IP
+    const forwarded = request.headers.get('x-forwarded-for');
+    const ip = (forwarded ? forwarded.split(',')[0].trim() : null) || '127.0.0.1';
+    const rateCheck = loginLimiter.check(ip, 10);
+    if (!rateCheck.success) {
+      return loginLimiter.rejectResponse(rateCheck, 'Too many login attempts. Please wait before trying again.');
+    }
+
     const body = await request.json();
     const { email, password } = body;
 
-    if (!email || !password) {
-      return NextResponse.json({ error: 'Email and password are required' }, { status: 400 });
+    // Strict Input Type & Format Validation
+    const emailValidation = validateEmail(email, 'Email');
+    if (!emailValidation.isValid) {
+      return NextResponse.json({ error: emailValidation.error }, { status: 400 });
     }
 
+    const passwordValidation = validateText(password, { fieldName: 'Password', minLength: 1, maxLength: 128 });
+    if (!passwordValidation.isValid) {
+      return NextResponse.json({ error: passwordValidation.error }, { status: 400 });
+    }
+
+    const safeEmail = emailValidation.value!;
+    const safePassword = passwordValidation.value!;
+
     const user = await prisma.user.findUnique({
-      where: { email },
+      where: { email: safeEmail },
       include: { role: true },
     });
 
@@ -28,7 +47,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Account is disabled' }, { status: 403 });
     }
 
-    const isPasswordValid = await bcrypt.compare(password, user.passwordHash);
+    const isPasswordValid = await bcrypt.compare(safePassword, user.passwordHash);
 
     if (!isPasswordValid) {
       return NextResponse.json({ error: 'Invalid credentials' }, { status: 401 });

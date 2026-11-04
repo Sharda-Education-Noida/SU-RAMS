@@ -83,7 +83,7 @@ export default function Sidebar() {
     >
       <div className="flex items-center h-16 px-4 border-b border-border-light shrink-0">
         <div className="flex items-center gap-2 overflow-hidden">
-          <img src="/logo-sharda.png" alt="Sharda Logo" className={cn("h-8 object-contain transition-all duration-300", collapsed ? "w-8 object-left" : "w-auto")} />
+          <img src="/logo-sharda.png" alt="Sharda University Logo" width="32" height="32" className={cn("h-8 object-contain transition-all duration-300", collapsed ? "w-8 object-left" : "w-auto")} />
           <span className={cn("font-bold text-lg text-foreground whitespace-nowrap transition-all duration-300", collapsed && "opacity-0 w-0 hidden")}>
             - RAMS
           </span>
@@ -103,7 +103,7 @@ export default function Sidebar() {
         )}
       </div>
 
-      <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto overflow-x-hidden">
+      <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto overflow-x-hidden" aria-label="Main Navigation">
         {navigation.map((item) => {
           if (!userRole || !item.allowed.includes(userRole)) return null;
 
@@ -118,6 +118,8 @@ export default function Sidebar() {
               <div key={item.name} className="space-y-1">
                 <button
                   onClick={() => toggleGroup(item.name)}
+                  aria-expanded={isExpanded}
+                  aria-label={`Toggle ${item.name} menu`}
                   className={cn(
                     "w-full flex items-center justify-between px-3 py-2.5 rounded-[5px] text-[13.5px] font-medium transition-all duration-200 group relative",
                     isGroupActive && !isExpanded
@@ -197,6 +199,7 @@ export default function Sidebar() {
       <div className="px-3 pb-4 space-y-1 shrink-0 border-t border-border-light pt-4 mt-auto">
         <button
           onClick={handleLogout}
+          aria-label="Sign Out"
           className="flex items-center gap-3 w-full px-3 py-2.5 rounded-[5px] text-danger hover:text-white hover:bg-danger transition-all duration-200 group relative"
         >
           <LogOut className="w-[18px] h-[18px] shrink-0" />
@@ -211,6 +214,7 @@ export default function Sidebar() {
 
         <button
           onClick={() => setCollapsed(!collapsed)}
+          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
           className="flex items-center justify-center w-full py-2.5 rounded-[5px] text-muted hover:text-foreground hover:bg-surface-hover transition-all duration-200"
         >
           <ChevronLeft className={cn("w-[18px] h-[18px] transition-transform duration-300", collapsed && "rotate-180")} />

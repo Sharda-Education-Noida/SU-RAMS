@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { PrismaClient } from '@prisma/client';
+import prisma from '@/lib/prisma';
 import { jwtVerify } from 'jose';
+import { validateEmail, validateText, validatePhone, validateId } from '@/lib/validation';
 
-const prisma = new PrismaClient();
 const secretKey = process.env.JWT_SECRET || 'super-secret-fallback-key-change-in-production';
 const key = new TextEncoder().encode(secretKey);
 
@@ -25,32 +25,91 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
 
   try {
     const { id } = await params;
-    console.log("PUT RECEIVED DATA: ", await req.clone().json());
     const data = await req.json();
     const { 
-      scholarId, enrollmentNumber, firstName, lastName, email, phone, country,
+      scholarId, enrollmentNumber, firstName, lastName, email, phone, country, state, religion, category, isEws,
       dateOfBirth, gender, address, schoolId, departmentId, program, status,
       supervisorId
     } = data;
 
+    // Strict validation on inputs if provided
+    let safeEmail: string | undefined = undefined;
+    if (email !== undefined) {
+      const emailVal = validateEmail(email, 'Email');
+      if (!emailVal.isValid) return NextResponse.json({ error: emailVal.error }, { status: 400 });
+      safeEmail = emailVal.value;
+    }
+
+    let safeFirstName: string | undefined = undefined;
+    if (firstName !== undefined) {
+      const fnVal = validateText(firstName, { fieldName: 'First Name', minLength: 1, maxLength: 60 });
+      if (!fnVal.isValid) return NextResponse.json({ error: fnVal.error }, { status: 400 });
+      safeFirstName = fnVal.value;
+    }
+
+    let safeLastName: string | undefined = undefined;
+    if (lastName !== undefined) {
+      const lnVal = validateText(lastName, { fieldName: 'Last Name', minLength: 1, maxLength: 60 });
+      if (!lnVal.isValid) return NextResponse.json({ error: lnVal.error }, { status: 400 });
+      safeLastName = lnVal.value;
+    }
+
+    let safePhone: string | null | undefined = undefined;
+    if (phone !== undefined) {
+      const phoneVal = validatePhone(phone, { required: false, fieldName: 'Phone' });
+      if (!phoneVal.isValid) return NextResponse.json({ error: phoneVal.error }, { status: 400 });
+      safePhone = phoneVal.value || null;
+    }
+
+    let safeScholarId: string | undefined = undefined;
+    if (scholarId !== undefined) {
+      const sVal = validateText(scholarId, { fieldName: 'Scholar ID', maxLength: 50 });
+      if (!sVal.isValid) return NextResponse.json({ error: sVal.error }, { status: 400 });
+      safeScholarId = sVal.value;
+    }
+
+    let safeEnrollmentNumber: string | undefined = undefined;
+    if (enrollmentNumber !== undefined) {
+      const eVal = validateText(enrollmentNumber, { fieldName: 'Enrollment Number', maxLength: 50 });
+      if (!eVal.isValid) return NextResponse.json({ error: eVal.error }, { status: 400 });
+      safeEnrollmentNumber = eVal.value;
+    }
+
+    let safeSchoolId: string | undefined = undefined;
+    if (schoolId !== undefined) {
+      const scVal = validateId(schoolId, 'School ID');
+      if (!scVal.isValid) return NextResponse.json({ error: scVal.error }, { status: 400 });
+      safeSchoolId = scVal.value;
+    }
+
+    let safeDepartmentId: string | undefined = undefined;
+    if (departmentId !== undefined) {
+      const dpVal = validateId(departmentId, 'Department ID');
+      if (!dpVal.isValid) return NextResponse.json({ error: dpVal.error }, { status: 400 });
+      safeDepartmentId = dpVal.value;
+    }
     
     const updatedScholar = await prisma.scholar.update({
       where: { id },
       data: {
-        scholarId,
-        enrollmentNumber,
-        firstName,
-        lastName,
-        email,
-        phone,
-        country,
-        dateOfBirth: dateOfBirth ? new Date(dateOfBirth) : null,
-        gender,
-        address,
-        schoolId,
-        departmentId,
-        program,
-        status
+        scholarId: safeScholarId,
+        enrollmentNumber: safeEnrollmentNumber,
+        firstName: safeFirstName,
+        lastName: safeLastName,
+        email: safeEmail,
+        phone: safePhone,
+        country: country !== undefined ? (country ? validateText(country, { fieldName: 'Country', required: false }).value : null) : undefined,
+        state: state !== undefined ? (state ? validateText(state, { fieldName: 'State', required: false }).value : null) : undefined,
+        religion: religion !== undefined ? (religion ? validateText(religion, { fieldName: 'Religion', required: false }).value : null) : undefined,
+        category: category !== undefined ? (category ? validateText(category, { fieldName: 'Category', required: false }).value : null) : undefined,
+        isEws: isEws !== undefined ? Boolean(isEws) : undefined,
+        dateOfBirth: dateOfBirth ? new Date(dateOfBirth) : (dateOfBirth === null ? null : undefined),
+        gender: gender !== undefined ? (gender ? validateText(gender, { fieldName: 'Gender', required: false }).value : null) : undefined,
+        address: address !== undefined ? (address ? validateText(address, { fieldName: 'Address', required: false, maxLength: 500, allowLineBreaks: true }).value : null) : undefined,
+        schoolId: safeSchoolId,
+        departmentId: safeDepartmentId,
+        program: program !== undefined ? (program ? validateText(program, { fieldName: 'Program', required: false }).value : null) : undefined,
+        status: status !== undefined ? (status ? validateText(status, { fieldName: 'Status', required: false }).value : undefined) : undefined
       }
     });
 
@@ -58,10 +117,12 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       if (supervisorId === "") {
         await prisma.supervisorAssignment.deleteMany({ where: { scholarId: id } });
       } else {
+        const supIdVal = validateId(supervisorId, 'Supervisor ID');
+        if (!supIdVal.isValid) return NextResponse.json({ error: supIdVal.error }, { status: 400 });
         await prisma.supervisorAssignment.upsert({
           where: { scholarId: id },
-          create: { scholarId: id, supervisorId, assignedById: auth.id as string, status: 'ASSIGNED' },
-          update: { supervisorId, assignedById: auth.id as string, status: 'ASSIGNED' }
+          create: { scholarId: id, supervisorId: supIdVal.value!, assignedById: auth.id as string, status: 'ASSIGNED' },
+          update: { supervisorId: supIdVal.value!, assignedById: auth.id as string, status: 'ASSIGNED' }
         });
       }
     }
@@ -69,6 +130,12 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     if (data.courseIds !== undefined) {
       await prisma.scholarCourse.deleteMany({ where: { scholarId: id } });
       if (Array.isArray(data.courseIds) && data.courseIds.length > 0) {
+        // Validate each course ID
+        for (const cid of data.courseIds) {
+          const cidVal = validateId(cid, 'Course ID');
+          if (!cidVal.isValid) return NextResponse.json({ error: cidVal.error }, { status: 400 });
+        }
+
         await prisma.scholarCourse.createMany({
           data: data.courseIds.map((courseId: string) => ({
             scholarId: id,
@@ -128,6 +195,14 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 
     if (!scholar) {
       return NextResponse.json({ error: 'Scholar not found' }, { status: 404 });
+    }
+
+    // IDOR Defense: If logged in user is a SCHOLAR/STUDENT, they are only authorized to access their OWN profile
+    const roleName = auth.role as string;
+    if (roleName === 'SCHOLAR' || roleName === 'STUDENT') {
+      if (scholar.email !== auth.email) {
+        return NextResponse.json({ error: 'Forbidden: You cannot access other scholars\' records.' }, { status: 403 });
+      }
     }
 
     return NextResponse.json({ scholar });
