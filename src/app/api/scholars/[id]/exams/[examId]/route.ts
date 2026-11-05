@@ -18,7 +18,7 @@ async function checkAuth(req: NextRequest) {
 
 export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: string, examId: string }> }) {
   const auth = await checkAuth(req);
-  if (!auth || !['SUPER_ADMIN', 'COORDINATOR'].includes(auth.role as string)) {
+  if (!auth || !['SUPER_ADMIN', 'ADMIN', 'RDC_ADMIN', 'COORDINATOR'].includes(auth.role as string)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -27,10 +27,47 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     const data = await req.json();
     const { courseId, examDate, startTime, endTime, examType } = data;
 
+    let finalCourseId = courseId;
+    if (data.customCourseCode && data.customCourseName) {
+      const code = String(data.customCourseCode).trim().toUpperCase();
+      const name = String(data.customCourseName).trim();
+
+      let course = await prisma.course.findUnique({
+        where: { courseCode: code }
+      });
+
+      if (!course) {
+        const scholar = await prisma.scholar.findUnique({
+          where: { id },
+          select: { departmentId: true }
+        });
+
+        let targetDeptId = scholar?.departmentId;
+        if (!targetDeptId) {
+          const firstDept = await prisma.department.findFirst();
+          targetDeptId = firstDept?.id;
+        }
+
+        if (targetDeptId) {
+          course = await prisma.course.create({
+            data: {
+              courseCode: code,
+              courseName: name,
+              departmentId: targetDeptId,
+              status: 'ACTIVE'
+            }
+          });
+        }
+      }
+      if (course) {
+        finalCourseId = course.id;
+      }
+    }
+
     const exam = await prisma.exam.update({
       where: { id: examId },
       data: {
-        courseId,
+        courseId: finalCourseId,
         examDate: new Date(examDate),
         startTime,
         endTime,
@@ -41,13 +78,13 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     // Ensure scholar is enrolled in this course
     try {
       const existingEnrollment = await prisma.scholarCourse.findFirst({
-        where: { scholarId: id, courseId }
+        where: { scholarId: id, courseId: finalCourseId }
       });
       if (!existingEnrollment) {
         await prisma.scholarCourse.create({
           data: {
             scholarId: id,
-            courseId,
+            courseId: finalCourseId,
             status: 'PENDING_VERIFICATION'
           }
         });
@@ -64,7 +101,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
 
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string, examId: string }> }) {
   const auth = await checkAuth(req);
-  if (!auth || !['SUPER_ADMIN', 'COORDINATOR'].includes(auth.role as string)) {
+  if (!auth || !['SUPER_ADMIN', 'ADMIN', 'RDC_ADMIN', 'COORDINATOR'].includes(auth.role as string)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 

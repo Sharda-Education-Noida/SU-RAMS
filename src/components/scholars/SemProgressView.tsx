@@ -47,10 +47,12 @@ interface SemReport {
 
 export default function SemProgressView({ 
   scholarId, 
-  currentUser 
+  currentUser,
+  onReportsChange
 }: { 
   scholarId: string; 
   currentUser: any; 
+  onReportsChange?: () => void;
 }) {
   const [reports, setReports] = useState<SemReport[]>([]);
   const [loading, setLoading] = useState(true);
@@ -134,6 +136,7 @@ export default function SemProgressView({
       if (res.ok) {
         const data = await res.json();
         setReports(data.reports || []);
+        onReportsChange?.();
       }
     } catch {
       toast.error("Failed to load semester progress reports");

@@ -71,7 +71,7 @@ export async function GET(req: NextRequest) {
 }
 export async function POST(req: NextRequest) {
   const auth = await checkAuth(req);
-  if (!auth || !['SUPER_ADMIN', 'RDC_ADMIN', 'COORDINATOR'].includes(auth.role as string)) {
+  if (!auth || !['SUPER_ADMIN', 'ADMIN', 'RDC_ADMIN', 'COORDINATOR'].includes(auth.role as string)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -119,6 +119,37 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid department for the selected school.' }, { status: 400 });
     }
 
+    // Pre-check for duplicate unique identifiers
+    const existingEnrollment = await prisma.scholar.findUnique({
+      where: { enrollmentNumber: enrollVal.value! },
+      select: { id: true, firstName: true, lastName: true }
+    });
+    if (existingEnrollment) {
+      return NextResponse.json({
+        error: `Roll No. / Enrollment Number "${enrollVal.value}" is already registered with scholar ${existingEnrollment.firstName} ${existingEnrollment.lastName}. Please enter a unique Roll No.`
+      }, { status: 409 });
+    }
+
+    const existingScholarId = await prisma.scholar.findUnique({
+      where: { scholarId: scholarIdVal.value! },
+      select: { id: true, firstName: true, lastName: true }
+    });
+    if (existingScholarId) {
+      return NextResponse.json({
+        error: `System ID "${scholarIdVal.value}" is already in use by scholar ${existingScholarId.firstName} ${existingScholarId.lastName}. Please enter a unique System ID.`
+      }, { status: 409 });
+    }
+
+    const existingEmail = await prisma.scholar.findUnique({
+      where: { email: emailVal.value! },
+      select: { id: true, firstName: true, lastName: true }
+    });
+    if (existingEmail) {
+      return NextResponse.json({
+        error: `Email address "${emailVal.value}" is already registered. Please enter a unique email address.`
+      }, { status: 409 });
+    }
+
     const newScholar = await prisma.scholar.create({
       data: {
         scholarId: scholarIdVal.value!,
@@ -144,6 +175,28 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ message: 'Scholar created', scholar: newScholar });
   } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.error('Error creating scholar:', error);
+    if (error.code === 'P2002') {
+      const target = Array.isArray(error.meta?.target) ? error.meta.target.join(', ') : String(error.meta?.target || '');
+      if (target.includes('enrollmentNumber')) {
+        return NextResponse.json({
+          error: 'This Roll No. / Enrollment Number is already in use by another scholar. Please provide a different, unique Roll No.'
+        }, { status: 409 });
+      }
+      if (target.includes('scholarId')) {
+        return NextResponse.json({
+          error: 'This System ID is already assigned to another scholar. Please provide a different System ID.'
+        }, { status: 409 });
+      }
+      if (target.includes('email')) {
+        return NextResponse.json({
+          error: 'This Email is already registered with another scholar. Please provide a different Email.'
+        }, { status: 409 });
+      }
+      return NextResponse.json({
+        error: 'A scholar with this unique information already exists. Please check System ID, Roll No., and Email.'
+      }, { status: 409 });
+    }
+    return NextResponse.json({ error: error.message || 'Internal Server Error' }, { status: 500 });
   }
 }

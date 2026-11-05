@@ -60,6 +60,9 @@ interface SubFormItem {
   startTime: string;
   endTime: string;
   existingExamId?: string;
+  isCustom?: boolean;
+  customCourseCode?: string;
+  customCourseName?: string;
 }
 
 const SUB_KEYS = ["sub1", "sub2", "sub3", "sub4", "sub5"] as const;
@@ -70,16 +73,25 @@ const defaultSubForms: Record<SubKey, SubFormItem> = {
   sub2: { courseId: "", examType: "REGULAR", examDate: "", startTime: "10:00 AM", endTime: "01:00 PM" },
   sub3: { courseId: "", examType: "REGULAR", examDate: "", startTime: "10:00 AM", endTime: "01:00 PM" },
   sub4: { courseId: "", examType: "REGULAR", examDate: "", startTime: "10:00 AM", endTime: "01:00 PM" },
-  sub5: { courseId: "", examType: "REGULAR", examDate: "", startTime: "10:00 AM", endTime: "01:00 PM" },
+  sub5: { courseId: "", examType: "REGULAR", examDate: "", startTime: "10:00 AM", endTime: "01:00 PM", isCustom: false, customCourseCode: "", customCourseName: "" },
 };
 
-export default function ExamsView({ scholarId, currentUser }: { scholarId: string, currentUser: any }) {
+export default function ExamsView({ 
+  scholarId, 
+  currentUser,
+  onExamsChange 
+}: { 
+  scholarId: string; 
+  currentUser: any; 
+  onExamsChange?: () => void;
+}) {
   const [exams, setExams] = useState<any[]>([]);
   const [courses, setCourses] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
   const [subForms, setSubForms] = useState<Record<SubKey, SubFormItem>>(defaultSubForms);
+  const [activeSubKey, setActiveSubKey] = useState<SubKey>("sub1");
 
   const [resultModal, setResultModal] = useState<{isOpen: boolean, exam: any}>({isOpen: false, exam: null});
   const [resultForm, setResultForm] = useState({
@@ -132,7 +144,7 @@ export default function ExamsView({ scholarId, currentUser }: { scholarId: strin
     }
   };
 
-  const isCoordinator = currentUser?.rawRole === "COORDINATOR" || currentUser?.rawRole === "SUPER_ADMIN";
+  const isCoordinator = ["COORDINATOR", "SUPER_ADMIN", "ADMIN", "RDC_ADMIN"].includes(currentUser?.rawRole);
   const isRdcMember = ["RDC_ADMIN", "SUPER_ADMIN", "ADMIN", "VC", "DEAN_RESEARCH"].includes(currentUser?.rawRole);
 
   const [verifyingResultId, setVerifyingResultId] = useState<string | null>(null);
@@ -221,7 +233,7 @@ export default function ExamsView({ scholarId, currentUser }: { scholarId: strin
     });
   };
 
-  const handleSubChange = (key: SubKey, field: keyof SubFormItem, val: string) => {
+  const handleSubChange = (key: SubKey, field: keyof SubFormItem, val: any) => {
     setSubForms(prev => {
       const updated = {
         ...prev,
@@ -309,6 +321,7 @@ export default function ExamsView({ scholarId, currentUser }: { scholarId: strin
         });
         setExams(sorted);
         syncSubForms(courses, sorted);
+        onExamsChange?.();
       }
     } catch (e) {}
   };
@@ -336,12 +349,27 @@ export default function ExamsView({ scholarId, currentUser }: { scholarId: strin
     const toSchedule: { subKey: SubKey; item: SubFormItem }[] = [];
     for (const key of SUB_KEYS) {
       const item = subForms[key];
-      if (item.courseId && item.examDate) {
+      const hasCourse = item.courseId || (key === 'sub5' && item.isCustom && item.customCourseCode && item.customCourseName);
+      if (hasCourse && item.examDate) {
         toSchedule.push({ subKey: key, item });
       }
     }
 
     if (toSchedule.length === 0) {
+      const activeItem = subForms[activeSubKey];
+      if (activeSubKey === 'sub5' && activeItem.isCustom) {
+        if (!activeItem.customCourseCode || !activeItem.customCourseName) {
+          toast.error("Please enter both Subject Code and Name for Sub 5");
+          return;
+        }
+      } else if (!activeItem.courseId) {
+        toast.error("Please select a subject code");
+        return;
+      }
+      if (!activeItem.examDate) {
+        toast.error(`Please select Exam Date for ${activeSubKey.toUpperCase().replace('SUB', 'Sub ')}`);
+        return;
+      }
       toast.error("Please fill Exam Date for at least one subject to schedule");
       return;
     }
@@ -349,16 +377,21 @@ export default function ExamsView({ scholarId, currentUser }: { scholarId: strin
     setSubmitting(true);
     try {
       let savedCount = 0;
-      for (const { item } of toSchedule) {
-        const payload = {
-          courseId: item.courseId,
+      for (const { subKey, item } of toSchedule) {
+        const payload: any = {
+          courseId: item.courseId || "",
           examDate: item.examDate,
           startTime: to12Hour(item.startTime || "10:00 AM"),
           endTime: to12Hour(item.endTime || "01:00 PM"),
           examType: item.examType || "REGULAR"
         };
 
-        const existingExam = exams.find(e => e.id === item.existingExamId || e.courseId === item.courseId);
+        if (subKey === 'sub5' && item.isCustom) {
+          payload.customCourseCode = item.customCourseCode?.trim();
+          payload.customCourseName = item.customCourseName?.trim();
+        }
+
+        const existingExam = exams.find(e => e.id === item.existingExamId || (item.courseId && e.courseId === item.courseId));
 
         let res;
         if (existingExam) {
@@ -380,7 +413,7 @@ export default function ExamsView({ scholarId, currentUser }: { scholarId: strin
 
       if (savedCount > 0) {
         toast.success(`Exam schedule saved successfully (${savedCount} subject${savedCount > 1 ? 's' : ''})`);
-        fetchExams();
+        await Promise.all([fetchExams(), fetchScholarCourses()]);
       } else {
         toast.error("Failed to save exam schedule");
       }
@@ -394,8 +427,12 @@ export default function ExamsView({ scholarId, currentUser }: { scholarId: strin
   const [deleteModal, setDeleteModal] = useState<{isOpen: boolean, examId: string | null}>({isOpen: false, examId: null});
 
   const handleEditClick = (exam: any) => {
+    const matchingKey = SUB_KEYS.find(k => subForms[k].existingExamId === exam.id || subForms[k].courseId === exam.courseId);
+    if (matchingKey) {
+      setActiveSubKey(matchingKey);
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    toast("You can edit the dates and times in the form above.", { icon: "✏️" });
+    toast(`Loaded ${exam.course?.courseCode || 'exam'} into scheduling form above.`, { icon: "✏️" });
   };
 
   const confirmDelete = (examId: string) => {
@@ -449,50 +486,160 @@ export default function ExamsView({ scholarId, currentUser }: { scholarId: strin
           </div>
 
           <div className="space-y-4">
-            {SUB_KEYS.map((subKey, idx) => {
-              const subNum = idx + 1;
-              const item = subForms[subKey];
+            {/* Quick Slot Selector Buttons */}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-muted mr-1">Quick Select:</span>
+              {SUB_KEYS.map((subKey, idx) => {
+                const subNum = idx + 1;
+                const subItem = subForms[subKey];
+                const isSelected = activeSubKey === subKey;
+                const isScheduled = Boolean(subItem.existingExamId);
+                const course = displayCourseOptions.find(c => c.id === subItem.courseId);
+                const codeDisplay = (subKey === 'sub5' && subItem.isCustom && subItem.customCourseCode)
+                  ? subItem.customCourseCode
+                  : course?.courseCode;
+
+                return (
+                  <button
+                    key={subKey}
+                    type="button"
+                    onClick={() => setActiveSubKey(subKey)}
+                    className={`px-3 py-1.5 rounded-[5px] text-xs font-semibold transition-all flex items-center gap-2 border cursor-pointer ${
+                      isSelected
+                        ? 'bg-primary text-white border-primary shadow-xs'
+                        : 'bg-background hover:bg-surface-hover text-foreground border-border'
+                    }`}
+                  >
+                    <span>Sub {subNum}</span>
+                    {codeDisplay && (
+                      <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${isSelected ? 'bg-white/20 text-white' : 'bg-surface text-muted'}`}>
+                        {codeDisplay}
+                      </span>
+                    )}
+                    {isScheduled && (
+                      <span className={`w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-white' : 'bg-emerald-500'}`} title="Scheduled" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* The Single Card */}
+            {(() => {
+              const item = subForms[activeSubKey];
               const selectedCourse = displayCourseOptions.find(c => c.id === item.courseId);
+              const activeSubNum = SUB_KEYS.indexOf(activeSubKey) + 1;
+
+              const isCustomSub5 = activeSubKey === 'sub5' && item.isCustom;
+              const courseDisplay = isCustomSub5 && (item.customCourseCode || item.customCourseName)
+                ? `${item.customCourseCode || 'Custom'} - ${item.customCourseName || 'Subject'}`
+                : selectedCourse
+                ? `${selectedCourse.courseCode} - ${selectedCourse.courseName}`
+                : `Pre Ph.D Subject ${activeSubNum}`;
 
               return (
-                <div
-                  key={subKey}
-                  className="p-4 rounded-[5px] border border-border bg-slate-50/60 hover:bg-slate-50 transition-colors shadow-none hover:shadow-sm"
-                >
-                  <div className="flex items-center justify-between mb-3 border-b border-border/50 pb-2">
-                    <div className="flex items-center gap-2">
+                <div className="p-5 rounded-[5px] border border-border bg-slate-50/60 shadow-none space-y-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-3">
+                    <div className="flex items-center gap-2.5">
                       <span className="px-2.5 py-0.5 rounded-[5px] text-xs font-bold uppercase tracking-wider bg-primary/10 text-primary border border-primary/20">
-                        Sub {subNum}
+                        Sub {activeSubNum}
                       </span>
                       <span className="text-xs font-semibold text-foreground">
-                        {selectedCourse ? `${selectedCourse.courseCode} - ${selectedCourse.courseName}` : `Pre Ph.D Subject ${subNum}`}
+                        {courseDisplay}
                       </span>
                     </div>
-                    {item.existingExamId && (
+
+                    {item.existingExamId ? (
                       <span className="text-[10px] font-bold text-success bg-success-light/30 px-2.5 py-0.5 rounded-[5px] uppercase tracking-wider flex items-center gap-1 border border-success/20">
                         <span className="w-1.5 h-1.5 rounded-full bg-success"></span> Scheduled
+                      </span>
+                    ) : (
+                      <span className="text-[10px] font-medium text-muted bg-background px-2 py-0.5 rounded border border-border">
+                        Not Scheduled Yet
                       </span>
                     )}
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
-                    {/* Subject Code Dropdown */}
-                    <div className="sm:col-span-2 lg:col-span-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3.5 items-end">
+                    {/* Dropdown for Sub 1, 2, 3, 4, 5 */}
+                    <div className="sm:col-span-1 lg:col-span-2">
                       <label className="block text-xs font-medium text-foreground mb-1">
-                        Sub {subNum} (Subject Code) <span className="text-primary">*</span>
+                        Select Slot <span className="text-primary">*</span>
                       </label>
                       <select
-                        value={item.courseId}
-                        onChange={e => handleSubChange(subKey, "courseId", e.target.value)}
-                        className="w-full px-3 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-xs font-medium"
+                        value={activeSubKey}
+                        onChange={e => setActiveSubKey(e.target.value as SubKey)}
+                        className="w-full px-3 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-xs font-semibold text-primary"
                       >
-                        <option value="">Select Sub {subNum}</option>
-                        {displayCourseOptions.map(c => (
-                          <option key={c.id} value={c.id}>
-                            {c.courseCode} - {c.courseName}
+                        {SUB_KEYS.map((k, i) => (
+                          <option key={k} value={k}>
+                            Sub {i + 1}
                           </option>
                         ))}
                       </select>
+                    </div>
+
+                    {/* Subject Code Dropdown or Custom Text Input for Sub 5 */}
+                    <div className="sm:col-span-1 lg:col-span-4">
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="block text-xs font-medium text-foreground">
+                          Subject (Code & Name) <span className="text-primary">*</span>
+                        </label>
+                        {activeSubKey === 'sub5' && (
+                          <button
+                            type="button"
+                            onClick={() => handleSubChange('sub5', 'isCustom', !item.isCustom)}
+                            className="text-[11px] font-semibold text-primary hover:underline flex items-center gap-1 cursor-pointer"
+                          >
+                            {item.isCustom ? "← Select from list" : "+ Enter custom text"}
+                          </button>
+                        )}
+                      </div>
+
+                      {activeSubKey === 'sub5' && item.isCustom ? (
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <input
+                              type="text"
+                              value={item.customCourseCode || ''}
+                              onChange={e => handleSubChange('sub5', 'customCourseCode', e.target.value.toUpperCase())}
+                              placeholder="Code (e.g. PHD620)"
+                              className="w-full px-2.5 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-xs font-medium"
+                            />
+                          </div>
+                          <div>
+                            <input
+                              type="text"
+                              value={item.customCourseName || ''}
+                              onChange={e => handleSubChange('sub5', 'customCourseName', e.target.value)}
+                              placeholder="Name (e.g. Bioanalytical)"
+                              className="w-full px-2.5 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-xs font-medium"
+                            />
+                          </div>
+                        </div>
+                      ) : (
+                        <select
+                          value={item.courseId}
+                          onChange={e => {
+                            if (e.target.value === '__CUSTOM__') {
+                              handleSubChange(activeSubKey, 'isCustom', true);
+                            } else {
+                              handleSubChange(activeSubKey, "courseId", e.target.value);
+                            }
+                          }}
+                          className="w-full px-3 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-xs font-medium"
+                        >
+                          <option value="">Select Subject</option>
+                          {displayCourseOptions.map(c => (
+                            <option key={c.id} value={c.id}>
+                              {c.courseCode} - {c.courseName}
+                            </option>
+                          ))}
+                          {activeSubKey === 'sub5' && (
+                            <option value="__CUSTOM__">✍️ + Enter Custom Subject (Code & Name)...</option>
+                          )}
+                        </select>
+                      )}
                     </div>
 
                     {/* Exam Type */}
@@ -502,7 +649,7 @@ export default function ExamsView({ scholarId, currentUser }: { scholarId: strin
                       </label>
                       <select
                         value={item.examType}
-                        onChange={e => handleSubChange(subKey, "examType", e.target.value)}
+                        onChange={e => handleSubChange(activeSubKey, "examType", e.target.value)}
                         className="w-full px-3 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-xs font-medium"
                       >
                         <option value="REGULAR">Regular</option>
@@ -513,54 +660,54 @@ export default function ExamsView({ scholarId, currentUser }: { scholarId: strin
                     {/* Exam Date */}
                     <div className="lg:col-span-2">
                       <label className="block text-xs font-medium text-foreground mb-1">
-                        Exam Date
+                        Exam Date <span className="text-primary">*</span>
                       </label>
                       <div className="relative">
                         <Calendar className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted pointer-events-none" />
                         <input
                           type="date"
                           value={item.examDate}
-                          onChange={e => handleSubChange(subKey, "examDate", e.target.value)}
+                          onChange={e => handleSubChange(activeSubKey, "examDate", e.target.value)}
                           className="w-full pl-8 pr-3 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-xs font-medium"
                         />
                       </div>
                     </div>
 
                     {/* Start Time */}
-                    <div className="lg:col-span-2">
+                    <div className="lg:col-span-1">
                       <label className="block text-xs font-medium text-foreground mb-1">
                         Start Time
                       </label>
                       <div className="relative">
-                        <Clock className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted pointer-events-none" />
+                        <Clock className="absolute left-2 top-1/2 -translate-y-1/2 w-3 h-3 text-muted pointer-events-none" />
                         <input
                           type="time"
                           value={to24Hour(item.startTime)}
-                          onChange={e => handleSubChange(subKey, "startTime", e.target.value)}
-                          className="w-full pl-8 pr-2 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-xs font-medium"
+                          onChange={e => handleSubChange(activeSubKey, "startTime", e.target.value)}
+                          className="w-full pl-6 pr-1 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-xs font-medium"
                         />
                       </div>
                     </div>
 
                     {/* End Time */}
-                    <div className="lg:col-span-2">
+                    <div className="lg:col-span-1">
                       <label className="block text-xs font-medium text-foreground mb-1">
                         End Time
                       </label>
                       <div className="relative">
-                        <Clock className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted pointer-events-none" />
+                        <Clock className="absolute left-2 top-1/2 -translate-y-1/2 w-3 h-3 text-muted pointer-events-none" />
                         <input
                           type="time"
                           value={to24Hour(item.endTime)}
-                          onChange={e => handleSubChange(subKey, "endTime", e.target.value)}
-                          className="w-full pl-8 pr-2 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-xs font-medium"
+                          onChange={e => handleSubChange(activeSubKey, "endTime", e.target.value)}
+                          className="w-full pl-6 pr-1 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-xs font-medium"
                         />
                       </div>
                     </div>
                   </div>
                 </div>
               );
-            })}
+            })()}
           </div>
 
           <div className="flex justify-end pt-4 border-t border-border">

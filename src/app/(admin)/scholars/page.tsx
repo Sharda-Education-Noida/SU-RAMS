@@ -77,7 +77,7 @@ export default function ScholarsPage() {
   }, [router]);
 
   useEffect(() => {
-    const showAddButton = ['SUPER_ADMIN', 'RDC_ADMIN', 'COORDINATOR'].includes(currentUser?.rawRole);
+    const showAddButton = ['SUPER_ADMIN', 'ADMIN', 'RDC_ADMIN', 'COORDINATOR'].includes(currentUser?.rawRole);
     setHeader(
       "Ph.D. Scholars",
       "Manage Ph.D. scholars across all university programs.",
@@ -225,7 +225,7 @@ export default function ScholarsPage() {
               >
                 <Edit className="w-4 h-4" />
               </button>
-              {['SUPER_ADMIN', 'RDC_ADMIN', 'COORDINATOR'].includes(currentUser?.rawRole) && (
+              {['SUPER_ADMIN', 'ADMIN', 'RDC_ADMIN', 'COORDINATOR'].includes(currentUser?.rawRole) && (
                 <button 
                   onClick={(e) => { e.stopPropagation(); confirmDelete(scholar.id); }}
                   className="p-2 text-muted hover:text-danger transition-colors rounded-[5px] hover:bg-danger-light"

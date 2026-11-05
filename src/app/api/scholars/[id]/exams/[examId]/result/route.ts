@@ -18,7 +18,7 @@ async function checkAuth(req: NextRequest) {
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string, examId: string }> }) {
   const auth = await checkAuth(req);
-  if (!auth || !['SUPER_ADMIN', 'COORDINATOR'].includes(auth.role as string)) {
+  if (!auth || !['SUPER_ADMIN', 'ADMIN', 'RDC_ADMIN', 'COORDINATOR'].includes(auth.role as string)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 

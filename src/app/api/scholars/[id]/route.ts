@@ -19,7 +19,7 @@ async function checkAuth(req: NextRequest) {
 
 export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await checkAuth(req);
-  if (!auth || !['SUPER_ADMIN', 'RDC_ADMIN', 'COORDINATOR'].includes(auth.role as string)) {
+  if (!auth || !['SUPER_ADMIN', 'ADMIN', 'RDC_ADMIN', 'COORDINATOR'].includes(auth.role as string)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -88,6 +88,43 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       if (!dpVal.isValid) return NextResponse.json({ error: dpVal.error }, { status: 400 });
       safeDepartmentId = dpVal.value;
     }
+
+    // Pre-check for duplicate unique identifiers excluding this scholar
+    if (safeEnrollmentNumber) {
+      const existingEnrollment = await prisma.scholar.findFirst({
+        where: { enrollmentNumber: safeEnrollmentNumber, id: { not: id } },
+        select: { id: true, firstName: true, lastName: true }
+      });
+      if (existingEnrollment) {
+        return NextResponse.json({
+          error: `Roll No. / Enrollment Number "${safeEnrollmentNumber}" is already registered with scholar ${existingEnrollment.firstName} ${existingEnrollment.lastName}. Please enter a unique Roll No.`
+        }, { status: 409 });
+      }
+    }
+
+    if (safeScholarId) {
+      const existingScholarId = await prisma.scholar.findFirst({
+        where: { scholarId: safeScholarId, id: { not: id } },
+        select: { id: true, firstName: true, lastName: true }
+      });
+      if (existingScholarId) {
+        return NextResponse.json({
+          error: `System ID "${safeScholarId}" is already in use by scholar ${existingScholarId.firstName} ${existingScholarId.lastName}. Please enter a unique System ID.`
+        }, { status: 409 });
+      }
+    }
+
+    if (safeEmail) {
+      const existingEmail = await prisma.scholar.findFirst({
+        where: { email: safeEmail, id: { not: id } },
+        select: { id: true, firstName: true, lastName: true }
+      });
+      if (existingEmail) {
+        return NextResponse.json({
+          error: `Email address "${safeEmail}" is already registered with another scholar. Please enter a unique email address.`
+        }, { status: 409 });
+      }
+    }
     
     const updatedScholar = await prisma.scholar.update({
       where: { id },
@@ -155,13 +192,35 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     return NextResponse.json({ message: 'Scholar updated', scholar: updatedScholar });
 
   } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.error('Error updating scholar:', error);
+    if (error.code === 'P2002') {
+      const target = Array.isArray(error.meta?.target) ? error.meta.target.join(', ') : String(error.meta?.target || '');
+      if (target.includes('enrollmentNumber')) {
+        return NextResponse.json({
+          error: 'This Roll No. / Enrollment Number is already in use by another scholar. Please provide a different, unique Roll No.'
+        }, { status: 409 });
+      }
+      if (target.includes('scholarId')) {
+        return NextResponse.json({
+          error: 'This System ID is already assigned to another scholar. Please provide a different System ID.'
+        }, { status: 409 });
+      }
+      if (target.includes('email')) {
+        return NextResponse.json({
+          error: 'This Email is already registered with another scholar. Please provide a different Email.'
+        }, { status: 409 });
+      }
+      return NextResponse.json({
+        error: 'A scholar with this unique information already exists. Please check System ID, Roll No., and Email.'
+      }, { status: 409 });
+    }
+    return NextResponse.json({ error: error.message || 'Internal Server Error' }, { status: 500 });
   }
 }
 
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await checkAuth(req);
-  if (!auth || !['SUPER_ADMIN', 'RDC_ADMIN', 'COORDINATOR'].includes(auth.role as string)) {
+  if (!auth || !['SUPER_ADMIN', 'ADMIN', 'RDC_ADMIN', 'COORDINATOR'].includes(auth.role as string)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -170,7 +229,8 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     await prisma.scholar.delete({ where: { id } });
     return NextResponse.json({ message: 'Scholar deleted' });
   } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.error('Error deleting scholar:', error);
+    return NextResponse.json({ error: error.message || 'Internal Server Error' }, { status: 500 });
   }
 }
 
@@ -207,6 +267,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 
     return NextResponse.json({ scholar });
   } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.error('Error fetching scholar:', error);
+    return NextResponse.json({ error: error.message || 'Internal Server Error' }, { status: 500 });
   }
 }

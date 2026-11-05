@@ -38,7 +38,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await checkAuth(req);
-  if (!auth || !['SUPER_ADMIN', 'COORDINATOR'].includes(auth.role as string)) {
+  if (!auth || !['SUPER_ADMIN', 'ADMIN', 'RDC_ADMIN', 'COORDINATOR'].includes(auth.role as string)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -47,32 +47,72 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const data = await req.json();
     const { courseId, examDate, startTime, endTime, examType } = data;
 
-    if (!courseId || !examDate || !startTime || !endTime || !examType) {
+    let finalCourseId = courseId;
+    if (data.customCourseCode && data.customCourseName) {
+      const code = String(data.customCourseCode).trim().toUpperCase();
+      const name = String(data.customCourseName).trim();
+
+      let course = await prisma.course.findUnique({
+        where: { courseCode: code }
+      });
+
+      if (!course) {
+        const scholar = await prisma.scholar.findUnique({
+          where: { id },
+          select: { departmentId: true }
+        });
+
+        let targetDeptId = scholar?.departmentId;
+        if (!targetDeptId) {
+          const firstDept = await prisma.department.findFirst();
+          targetDeptId = firstDept?.id;
+        }
+
+        if (targetDeptId) {
+          course = await prisma.course.create({
+            data: {
+              courseCode: code,
+              courseName: name,
+              departmentId: targetDeptId,
+              status: 'ACTIVE'
+            }
+          });
+        }
+      }
+      if (course) {
+        finalCourseId = course.id;
+      }
+    }
+
+    if (!finalCourseId || !examDate || !startTime || !endTime || !examType) {
       return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
     }
 
     const exam = await prisma.exam.create({
       data: {
         scholarId: id,
-        courseId,
+        courseId: finalCourseId,
         examDate: new Date(examDate),
         startTime,
         endTime,
         examType,
         createdById: auth.id as string
+      },
+      include: {
+        course: true
       }
     });
 
     // Ensure scholar is enrolled in this course
     try {
       const existingEnrollment = await prisma.scholarCourse.findFirst({
-        where: { scholarId: id, courseId }
+        where: { scholarId: id, courseId: finalCourseId }
       });
       if (!existingEnrollment) {
         await prisma.scholarCourse.create({
           data: {
             scholarId: id,
-            courseId,
+            courseId: finalCourseId,
             status: 'PENDING_VERIFICATION'
           }
         });

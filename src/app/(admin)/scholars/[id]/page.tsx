@@ -87,6 +87,8 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
   const [scholarDetails, setScholarDetails] = useState<any>(null);
   const [hasPendingMatriculationDocs, setHasPendingMatriculationDocs] = useState<boolean>(false);
   const [hasAwardAlert, setHasAwardAlert] = useState<boolean>(false);
+  const [hasPendingSemProgress, setHasPendingSemProgress] = useState<boolean>(false);
+  const [hasPendingExamsVerification, setHasPendingExamsVerification] = useState<boolean>(false);
   const [pendingPresentations, setPendingPresentations] = useState<{
     'drc-presentation': boolean;
     'src-presentation': boolean;
@@ -112,14 +114,15 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
         const drcThesisList = list.filter((p: any) => p.type === 'DRC_THESIS');
         const srcThesisList = list.filter((p: any) => p.type === 'SRC_THESIS');
 
-        const isApproved = (presentations: any[]) => 
-          presentations.length > 0 && presentations[0].verificationStatus === 'VERIFIED_RDC';
+        // Only show red alert when presentation has been created AND is not yet verified by RDC
+        const isCreatedAndNotApproved = (presentations: any[]) => 
+          presentations.length > 0 && presentations.some((p: any) => p.verificationStatus !== 'VERIFIED_RDC');
 
         setPendingPresentations({
-          'drc-presentation': !isApproved(drcPlanList),
-          'src-presentation': !isApproved(srcPlanList),
-          'drc-thesis': !isApproved(drcThesisList),
-          'src-thesis': !isApproved(srcThesisList),
+          'drc-presentation': isCreatedAndNotApproved(drcPlanList),
+          'src-presentation': isCreatedAndNotApproved(srcPlanList),
+          'drc-thesis': isCreatedAndNotApproved(drcThesisList),
+          'src-thesis': isCreatedAndNotApproved(srcThesisList),
         });
       }
     } catch {
@@ -164,6 +167,40 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
       if (res.ok) {
         const data = await res.json();
         setHasAwardAlert(Boolean(data.award?.has50DaysAlert || data.award?.isExpired));
+      }
+    } catch {
+      // fallback
+    }
+  }, []);
+
+  const checkSemProgressStatus = useCallback(async (sId: string) => {
+    if (!sId || sId === 'new') return;
+    try {
+      const res = await fetch(`/api/scholars/${sId}/sem-progress`);
+      if (res.ok) {
+        const data = await res.json();
+        const reports: any[] = data.reports || [];
+        // Only show red alert when semester progress has been created AND is not yet approved
+        const hasUnapproved = reports.length > 0 && reports.some((r: any) => r.verificationStatus !== 'APPROVED');
+        setHasPendingSemProgress(hasUnapproved);
+      }
+    } catch {
+      // fallback
+    }
+  }, []);
+
+  const checkExamsStatus = useCallback(async (sId: string) => {
+    if (!sId || sId === 'new') return;
+    try {
+      const res = await fetch(`/api/scholars/${sId}/exams?t=${Date.now()}`);
+      if (res.ok) {
+        const data = await res.json();
+        const examsList: any[] = data.exams || [];
+        // Condition: result declared but not verified
+        const hasUnverifiedResult = examsList.some((e: any) => 
+          e.results && e.results.length > 0 && e.results.some((r: any) => r.verificationStatus !== 'VERIFIED_RDC')
+        );
+        setHasPendingExamsVerification(hasUnverifiedResult);
       }
     } catch {
       // fallback
@@ -254,6 +291,8 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
         checkMatriculationStatus(fullScholar.id, fullScholar.mode);
         checkPresentationsStatus(fullScholar.id);
         checkAwardStatus(fullScholar.id);
+        checkSemProgressStatus(fullScholar.id);
+        checkExamsStatus(fullScholar.id);
       } else {
         toast.error('Failed to load scholar details');
         router.push('/scholars');
@@ -275,6 +314,8 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
     }
   }, [isNew, fetchScholar]);
 
+  const isScholar = currentUser?.rawRole === 'STUDENT' || currentUser?.rawRole === 'SCHOLAR';
+
   useEffect(() => {
     const title = isNew ? "New Scholar" : `${formData.firstName} ${formData.lastName}`;
     const subtitle = isNew ? "Add a new Ph.D. Scholar to the system" : `Manage details for ${formData.scholarId}`;
@@ -283,20 +324,20 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
       title,
       subtitle,
       <Link 
-        href="/scholars" 
+        href={isScholar ? "/dashboard" : "/scholars"} 
         className="px-4 py-2.5 rounded-[5px] hover:bg-slate-200 bg-slate-100 text-slate-700 font-semibold text-sm transition-colors flex items-center gap-2"
-        aria-label="Back to Scholars list"
+        aria-label={isScholar ? "Back to Dashboard" : "Back to Scholars list"}
       >
         <ArrowLeft className="w-4 h-4" />
-        Back to Scholars
+        {isScholar ? "Back to Dashboard" : "Back to Scholars"}
       </Link>
     );
     return () => resetHeader();
-  }, [setHeader, resetHeader, isNew, formData.firstName, formData.lastName, formData.scholarId]);
+  }, [setHeader, resetHeader, isNew, formData.firstName, formData.lastName, formData.scholarId, isScholar]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!['SUPER_ADMIN', 'RDC_ADMIN', 'COORDINATOR'].includes(currentUser?.rawRole)) {
+    if (!['SUPER_ADMIN', 'ADMIN', 'RDC_ADMIN', 'COORDINATOR'].includes(currentUser?.rawRole)) {
       toast.error('You do not have permission to edit scholar profiles.');
       return;
     }
@@ -334,17 +375,20 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
     }
   };
 
-  const isScholar = currentUser?.rawRole === 'STUDENT' || currentUser?.rawRole === 'SCHOLAR';
-  const canEditProfile = !isScholar && ['SUPER_ADMIN', 'RDC_ADMIN', 'COORDINATOR'].includes(currentUser?.rawRole);
+  const canEditProfile = !isScholar && ['SUPER_ADMIN', 'ADMIN', 'RDC_ADMIN', 'COORDINATOR'].includes(currentUser?.rawRole);
   const isRdcMember = !isScholar && ['SUPER_ADMIN', 'ADMIN', 'VC', 'RDC_ADMIN', 'DEAN_RESEARCH'].includes(currentUser?.rawRole);
 
-  const isProfileApproved = !isNew && (
-    scholarDetails?.supervisor?.status === 'VERIFIED_RDC' &&
-    (scholarDetails?.courses?.length > 0 
-      ? scholarDetails.courses.every((c: any) => c.status === 'VERIFIED_RDC') 
-      : true)
+  const hasSupervisor = Boolean(formData.supervisorId || scholarDetails?.supervisor);
+  const hasCourses = Boolean((formData.courseIds && formData.courseIds.length > 0) || (scholarDetails?.courses && scholarDetails.courses.length > 0));
+
+  const isSupervisorPending = hasSupervisor && scholarDetails?.supervisor?.status !== 'VERIFIED_RDC';
+  const isCoursesPending = hasCourses && (
+    scholarDetails?.courses && scholarDetails.courses.length > 0
+      ? scholarDetails.courses.some((c: any) => c.status !== 'VERIFIED_RDC')
+      : true
   );
-  const hasPendingProfileApproval = !isNew && Boolean(formData.id) && !isProfileApproved;
+
+  const hasPendingProfileApproval = !isNew && Boolean(formData.id) && (isSupervisorPending || isCoursesPending);
 
   const handleVerifyAssignment = async (stage: string) => {
     try {
@@ -396,6 +440,8 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
               const showAlert = 
                 (item.id === 'profile' && hasPendingProfileApproval) ||
                 (item.id === 'matriculation' && hasPendingMatriculationDocs) ||
+                (item.id === 'exams' && hasPendingExamsVerification) ||
+                (item.id === 'sem-progress' && hasPendingSemProgress) ||
                 (item.id === 'award' && hasAwardAlert) ||
                 Boolean(isPresPending);
 
@@ -785,26 +831,26 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
                     {/* Supervisor Assignment */}
                     {(() => {
                       const currentScholar = scholarDetails;
-                      const isCoordinator = currentUser?.rawRole === 'COORDINATOR';
+                      const canAssign = ['SUPER_ADMIN', 'ADMIN', 'RDC_ADMIN', 'COORDINATOR'].includes(currentUser?.rawRole);
 
-                      if (!isCoordinator) {
-                        const currentCourseId = formData.courseIds?.[0];
-                        const currentCourse = courses.find(c => c.id === currentCourseId);
-                        const currentSupervisor = supervisors.find(s => s.id === formData.supervisorId);
+                      const currentCourseId = formData.courseIds?.[0];
+                      const currentCourse = courses.find(c => c.id === currentCourseId);
+                      const currentSupervisor = supervisors.find(s => s.id === formData.supervisorId);
 
-                        const currentStatus = currentScholar?.supervisor?.status;
-                        const canVerifyRdc = isRdcMember && currentStatus !== 'VERIFIED_RDC';
-                        const stageName = 'RDC';
+                      const currentStatus = currentScholar?.supervisor?.status;
+                      const canVerifyRdc = isRdcMember && currentStatus !== 'VERIFIED_RDC';
+                      const stageName = 'RDC';
 
-                        let displayStatus = currentStatus === 'VERIFIED_RDC' ? 'VERIFIED BY RDC' : (currentStatus ? 'PENDING RDC VERIFICATION' : 'UNASSIGNED');
+                      let displayStatus = currentStatus === 'VERIFIED_RDC' ? 'VERIFIED BY RDC' : (currentStatus ? 'PENDING RDC VERIFICATION' : 'UNASSIGNED');
 
+                      if (!canAssign) {
                         return (
                           <div className="md:col-span-2 mt-2 space-y-4">
                             <div className="p-5 rounded-[5px] border border-slate-200 bg-slate-50">
                               <div className="flex justify-between items-start mb-4">
                                 <div>
                                   <h4 className="text-sm font-bold text-slate-800">Course & Supervisor Assignment</h4>
-                                  <p className="text-xs text-slate-500 mt-1">Review the assignments made by the Coordinator. Status: <span className="font-semibold text-blue-600">{displayStatus}</span></p>
+                                  <p className="text-xs text-slate-500 mt-1">Review the assignments. Status: <span className="font-semibold text-blue-600">{displayStatus}</span></p>
                                 </div>
                                 {canVerifyRdc && (formData.supervisorId || (formData.courseIds && formData.courseIds.length > 0)) && (
                                   <button 
@@ -837,6 +883,24 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
                       
                       return (
                         <div className="md:col-span-2 mt-2 space-y-4">
+                          <div className="flex flex-wrap justify-between items-center pb-2 border-b border-border gap-2">
+                            <div>
+                              <h4 className="text-sm font-bold text-foreground">Course & Supervisor Assignment</h4>
+                              <p className="text-xs text-muted mt-0.5">
+                                Status: <span className={`font-semibold ${currentStatus === 'VERIFIED_RDC' ? 'text-emerald-600' : currentStatus ? 'text-blue-600' : 'text-slate-500'}`}>{displayStatus}</span>
+                              </p>
+                            </div>
+                            {canVerifyRdc && (formData.supervisorId || (formData.courseIds && formData.courseIds.length > 0)) && (
+                              <button 
+                                type="button"
+                                onClick={() => handleVerifyAssignment(stageName)}
+                                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-[5px] shadow-sm transition-colors cursor-pointer"
+                              >
+                                Verify as RDC Admin
+                              </button>
+                            )}
+                          </div>
+
                           <div className="p-5 rounded-[5px] border border-blue-100 bg-blue-50/50">
                             <h4 className="text-sm font-bold text-slate-800 mb-3">Course Assignment</h4>
                             <div className="relative">
@@ -853,7 +917,7 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
                               >
                                 <option value="">-- Select Course --</option>
                                 {courses
-                                  .filter(c => c.departmentId === formData.departmentId || (c.courseCode && c.courseCode.startsWith('PHD')))
+                                  .filter(c => !formData.departmentId || c.departmentId === formData.departmentId || (c.courseCode && c.courseCode.startsWith('PHD')))
                                   .map(c => <option key={c.id} value={c.id}>{c.courseCode} - {c.courseName}</option>)}
                               </select>
                             </div>
@@ -908,7 +972,11 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
             />
           )}
           {activeTab === 'exams' && (
-            <ExamsView scholarId={formData.id || scholarIdParam} currentUser={currentUser} />
+            <ExamsView 
+              scholarId={formData.id || scholarIdParam} 
+              currentUser={currentUser} 
+              onExamsChange={() => checkExamsStatus(formData.id || scholarIdParam)}
+            />
           )}
           {activeTab === 'drc-presentation' && (
             <PresentationView 
@@ -928,7 +996,11 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
             />
           )}
           {activeTab === 'sem-progress' && (
-            <SemProgressView scholarId={formData.id || scholarIdParam} currentUser={currentUser} />
+            <SemProgressView 
+              scholarId={formData.id || scholarIdParam} 
+              currentUser={currentUser} 
+              onReportsChange={() => checkSemProgressStatus(formData.id || scholarIdParam)}
+            />
           )}
           {activeTab === 'drc-thesis' && (
             <PresentationView 
