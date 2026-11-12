@@ -102,8 +102,8 @@ export default function UsersPage() {
   };
 
   const selectedRole = roles.find(r => r.id === formData.roleId);
-  const needsSchool = selectedRole && (['DEAN', 'COORDINATOR', 'HOD', 'SUPERVISOR'].includes(selectedRole.name));
-  const needsDepartment = selectedRole && (['HOD', 'SUPERVISOR'].includes(selectedRole.name));
+  const needsSchool = selectedRole && (['DEAN', 'COORDINATOR', 'HOD', 'SUPERVISOR', 'CO_SUPERVISOR'].includes(selectedRole.name));
+  const needsDepartment = selectedRole && (['HOD', 'SUPERVISOR', 'CO_SUPERVISOR'].includes(selectedRole.name));
 
   const openAddModal = useCallback(() => {
     setFormData({ id: '', name: '', email: '', password: '', roleId: '', schoolId: '', departmentId: '' });
@@ -316,7 +316,12 @@ export default function UsersPage() {
     getPaginationRowModel: getPaginationRowModel(),
   });
 
-  const uniqueRoles = Array.from(new Set(users.map(u => u.role?.name))).filter(Boolean);
+  const uniqueRoles = Array.from(
+    new Set([
+      ...roles.map(r => r.name),
+      ...users.map(u => u.role?.name)
+    ])
+  ).filter(Boolean);
 
   if (loading) {
     return <div className="p-6 text-center text-muted text-sm">Loading users...</div>;
