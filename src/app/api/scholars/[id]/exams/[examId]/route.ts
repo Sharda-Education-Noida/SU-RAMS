@@ -53,6 +53,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
             data: {
               courseCode: code,
               courseName: name,
+              credits: typeof data.credits === 'number' ? data.credits : 4,
               departmentId: targetDeptId,
               status: 'ACTIVE'
             }

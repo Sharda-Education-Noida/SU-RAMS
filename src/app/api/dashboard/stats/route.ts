@@ -200,7 +200,16 @@ export async function GET(request: NextRequest) {
         awardData.phdStatus === 'AWARDED' ? 'Awarded' :
         awardData.phdStatus === 'THESIS_SUBMITTED' ? 'Thesis Submitted' :
         awardData.phdStatus === 'WITHDRAW' ? 'Withdrawn' :
+        awardData.phdStatus === 'NA' ? 'N/A' :
         (scholar.status === 'ACTIVE' ? 'In Progress (Active)' : scholar.status || 'In Progress');
+
+      const PRE_PHD_CREDITS: Record<string, number> = {
+        PHD101: 4,
+        PHD601: 2,
+        PHD602: 2,
+        PHD211: 2,
+        PHD620: 4,
+      };
 
       // Map subjects/courses and their exam dates
       const subjectsWithExams: any[] = (scholar.courses || []).map((sc: any) => {
@@ -212,7 +221,7 @@ export async function GET(request: NextRequest) {
           id: course.id,
           code: course.courseCode,
           name: course.courseName,
-          credits: course.credits || null,
+          credits: PRE_PHD_CREDITS[course.courseCode] ?? course.credits ?? null,
           hasExam: Boolean(exam && exam.examDate),
           examDate: exam?.examDate ? new Date(exam.examDate).toISOString() : null,
           examTime: (exam?.startTime && exam?.endTime) ? `${exam.startTime} - ${exam.endTime}` : (exam?.startTime || null),
@@ -232,7 +241,7 @@ export async function GET(request: NextRequest) {
             id: e.course.id,
             code: e.course.courseCode,
             name: e.course.courseName,
-            credits: e.course.credits || null,
+            credits: PRE_PHD_CREDITS[e.course.courseCode] ?? e.course.credits ?? null,
             hasExam: Boolean(e.examDate),
             examDate: e.examDate ? new Date(e.examDate).toISOString() : null,
             examTime: (e.startTime && e.endTime) ? `${e.startTime} - ${e.endTime}` : (e.startTime || null),

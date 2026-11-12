@@ -11,7 +11,9 @@ async function main() {
     { name: 'SUPER_ADMIN', description: 'Complete system access' },
     { name: 'VC', description: 'University-wide read access' },
     { name: 'RDC_ADMIN', description: 'RDC level approval and verification' },
+    { name: 'RDC_MEMBER', description: 'RDC Member for research review and verification' },
     { name: 'SUPERVISOR', description: 'Supervisor for PhD students' },
+    { name: 'CO_SUPERVISOR', description: 'Co-Supervisor for PhD students' },
     { name: 'DEAN', description: 'Head of a School' },
     { name: 'DEAN_RESEARCH', description: 'Dean Research' },
     { name: 'HOD', description: 'Head of a Department' },
@@ -87,7 +89,7 @@ async function main() {
     { courseCode: 'PHD101', courseName: 'Research Methodology', credits: 4 },
     { courseCode: 'PHD601', courseName: 'Research and Publication Ethics', credits: 2 },
     { courseCode: 'PHD602', courseName: 'Pedagogy', credits: 2 },
-    { courseCode: 'PHD211', courseName: 'Advanced Independent Study', credits: 4 },
+    { courseCode: 'PHD211', courseName: 'Advanced Independent Study', credits: 2 },
     { courseCode: 'PHD620', courseName: 'Bioanalytical Technique', credits: 4 },
   ]
 

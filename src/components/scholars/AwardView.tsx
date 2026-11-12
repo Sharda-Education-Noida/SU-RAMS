@@ -432,6 +432,8 @@ export default function AwardView({
                     ? "bg-purple-50 text-purple-700 border border-purple-200"
                     : (lastSaved?.phdStatus || phdStatus) === "THESIS_SUBMITTED"
                     ? "bg-blue-50 text-blue-700 border border-blue-200"
+                    : (lastSaved?.phdStatus || phdStatus) === "NA"
+                    ? "bg-slate-100 text-slate-700 border border-slate-200"
                     : "bg-rose-50 text-rose-700 border border-rose-200"
                 }`}>
                   {getPhdStatusLabel(lastSaved?.phdStatus || phdStatus)}
@@ -580,7 +582,7 @@ export default function AwardView({
               ))}
             </select>
             <p className="text-[11px] text-muted">
-              Current progress stage: Withdraw, Thesis Submitted, or Awarded.
+              Current progress stage: N/A, Withdraw, Thesis Submitted, or Awarded.
             </p>
           </div>
 

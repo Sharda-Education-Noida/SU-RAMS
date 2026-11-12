@@ -19,7 +19,7 @@ async function checkAuth(req: NextRequest) {
 
 export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await checkAuth(req);
-  if (!auth || !['SUPER_ADMIN', 'ADMIN', 'RDC_ADMIN', 'COORDINATOR'].includes(auth.role as string)) {
+  if (!auth || !['SUPER_ADMIN', 'ADMIN', 'RDC_ADMIN', 'COORDINATOR', 'VC'].includes(auth.role as string)) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -29,7 +29,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     const { 
       scholarId, enrollmentNumber, firstName, lastName, email, phone, country, state, religion, category, isEws,
       dateOfBirth, gender, address, schoolId, departmentId, program, status,
-      supervisorId
+      supervisorId, coSupervisorId, rdcMember1Id, rdcMember2Id, passCredit, cgpa, courseWorkVerifiedByVc
     } = data;
 
     // Strict validation on inputs if provided
@@ -126,6 +126,48 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       }
     }
     
+    let safePassCredit: number | null | undefined = undefined;
+    if (passCredit !== undefined) {
+      if (passCredit === null || passCredit === '') {
+        safePassCredit = null;
+      } else {
+        const parsed = Number(passCredit);
+        if (!Number.isInteger(parsed) || parsed < 0) {
+          return NextResponse.json({ error: 'Pass Credit must be a non-negative whole number' }, { status: 400 });
+        }
+        safePassCredit = parsed;
+      }
+    }
+
+    let safeCgpa: number | null | undefined = undefined;
+    if (cgpa !== undefined) {
+      if (cgpa === null || cgpa === '') {
+        safeCgpa = null;
+      } else {
+        const parsed = Number(cgpa);
+        if (isNaN(parsed) || parsed < 0 || parsed > 10) {
+          return NextResponse.json({ error: 'CGPA must be between 0 and 10' }, { status: 400 });
+        }
+        safeCgpa = Math.round(parsed * 100) / 100;
+      }
+    }
+
+    if (courseWorkVerifiedByVc !== undefined && !['VC', 'ADMIN', 'SUPER_ADMIN'].includes(auth.role as string)) {
+      return NextResponse.json({ error: 'Only VC, Admin, or Super Admin can verify by VC' }, { status: 403 });
+    }
+
+    if (courseWorkVerifiedByVc === true) {
+      const currentScholar = await prisma.scholar.findUnique({
+        where: { id },
+        select: { passCredit: true, cgpa: true }
+      });
+      const effectivePassCredit = safePassCredit !== undefined ? safePassCredit : currentScholar?.passCredit;
+      const effectiveCgpa = safeCgpa !== undefined ? safeCgpa : currentScholar?.cgpa;
+      if (effectivePassCredit === null || effectivePassCredit === undefined || effectiveCgpa === null || effectiveCgpa === undefined) {
+        return NextResponse.json({ error: 'Pass Credit and CGPA must be assigned before VC verification' }, { status: 400 });
+      }
+    }
+
     const updatedScholar = await prisma.scholar.update({
       where: { id },
       data: {
@@ -146,20 +188,68 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
         schoolId: safeSchoolId,
         departmentId: safeDepartmentId,
         program: program !== undefined ? (program ? validateText(program, { fieldName: 'Program', required: false }).value : null) : undefined,
-        status: status !== undefined ? (status ? validateText(status, { fieldName: 'Status', required: false }).value : undefined) : undefined
+        status: status !== undefined ? (status ? validateText(status, { fieldName: 'Status', required: false }).value : undefined) : undefined,
+        passCredit: safePassCredit,
+        cgpa: safeCgpa,
+        courseWorkVerifiedByVc: courseWorkVerifiedByVc !== undefined ? Boolean(courseWorkVerifiedByVc) : undefined,
+        courseWorkVerifiedByVcAt: courseWorkVerifiedByVc !== undefined ? (courseWorkVerifiedByVc ? new Date() : null) : undefined
       }
     });
 
     if (supervisorId !== undefined) {
       if (supervisorId === "") {
+        if (coSupervisorId || rdcMember1Id || rdcMember2Id) {
+          return NextResponse.json({ error: 'Please select a Supervisor before assigning Co-Supervisor or RDC Members' }, { status: 400 });
+        }
         await prisma.supervisorAssignment.deleteMany({ where: { scholarId: id } });
       } else {
         const supIdVal = validateId(supervisorId, 'Supervisor ID');
         if (!supIdVal.isValid) return NextResponse.json({ error: supIdVal.error }, { status: 400 });
+
+        let safeCoSupervisorId: string | null = null;
+        if (coSupervisorId) {
+          const coVal = validateId(coSupervisorId, 'Co-Supervisor ID');
+          if (!coVal.isValid) return NextResponse.json({ error: coVal.error }, { status: 400 });
+          safeCoSupervisorId = coVal.value!;
+        }
+
+        let safeRdcMember1Id: string | null = null;
+        if (rdcMember1Id) {
+          const r1Val = validateId(rdcMember1Id, 'RDC Member 1 ID');
+          if (!r1Val.isValid) return NextResponse.json({ error: r1Val.error }, { status: 400 });
+          safeRdcMember1Id = r1Val.value!;
+        }
+
+        let safeRdcMember2Id: string | null = null;
+        if (rdcMember2Id) {
+          const r2Val = validateId(rdcMember2Id, 'RDC Member 2 ID');
+          if (!r2Val.isValid) return NextResponse.json({ error: r2Val.error }, { status: 400 });
+          safeRdcMember2Id = r2Val.value!;
+        }
+
+        if (safeRdcMember1Id && safeRdcMember2Id && safeRdcMember1Id === safeRdcMember2Id) {
+          return NextResponse.json({ error: 'RDC Member 1 and RDC Member 2 must be different users' }, { status: 400 });
+        }
+
         await prisma.supervisorAssignment.upsert({
           where: { scholarId: id },
-          create: { scholarId: id, supervisorId: supIdVal.value!, assignedById: auth.id as string, status: 'ASSIGNED' },
-          update: { supervisorId: supIdVal.value!, assignedById: auth.id as string, status: 'ASSIGNED' }
+          create: {
+            scholarId: id,
+            supervisorId: supIdVal.value!,
+            coSupervisorId: safeCoSupervisorId,
+            rdcMember1Id: safeRdcMember1Id,
+            rdcMember2Id: safeRdcMember2Id,
+            assignedById: auth.id as string,
+            status: 'ASSIGNED'
+          },
+          update: {
+            supervisorId: supIdVal.value!,
+            ...(coSupervisorId !== undefined ? { coSupervisorId: safeCoSupervisorId } : {}),
+            ...(rdcMember1Id !== undefined ? { rdcMember1Id: safeRdcMember1Id } : {}),
+            ...(rdcMember2Id !== undefined ? { rdcMember2Id: safeRdcMember2Id } : {}),
+            assignedById: auth.id as string,
+            status: 'ASSIGNED'
+          }
         });
       }
     }

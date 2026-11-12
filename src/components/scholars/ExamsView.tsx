@@ -93,6 +93,15 @@ export default function ExamsView({
   const [subForms, setSubForms] = useState<Record<SubKey, SubFormItem>>(defaultSubForms);
   const [activeSubKey, setActiveSubKey] = useState<SubKey>("sub1");
 
+  const [passCredit, setPassCredit] = useState<string>("");
+  const [cgpa, setCgpa] = useState<string>("");
+  const [draftPassCredit, setDraftPassCredit] = useState<string>("");
+  const [draftCgpa, setDraftCgpa] = useState<string>("");
+  const [isEditingCredits, setIsEditingCredits] = useState(false);
+  const [savingCredits, setSavingCredits] = useState(false);
+  const [vcVerified, setVcVerified] = useState(false);
+  const [verifyingVc, setVerifyingVc] = useState(false);
+
   const [resultModal, setResultModal] = useState<{isOpen: boolean, exam: any}>({isOpen: false, exam: null});
   const [resultForm, setResultForm] = useState({
     marksObtained: "",
@@ -146,6 +155,7 @@ export default function ExamsView({
 
   const isCoordinator = ["COORDINATOR", "SUPER_ADMIN", "ADMIN", "RDC_ADMIN"].includes(currentUser?.rawRole);
   const isRdcMember = ["RDC_ADMIN", "SUPER_ADMIN", "ADMIN", "VC", "DEAN_RESEARCH"].includes(currentUser?.rawRole);
+  const isVC = ["VC", "ADMIN", "SUPER_ADMIN"].includes(currentUser?.rawRole);
 
   const [verifyingResultId, setVerifyingResultId] = useState<string | null>(null);
 
@@ -169,13 +179,31 @@ export default function ExamsView({
     }
   };
 
+  const SUB_CREDITS: Record<SubKey, number> = {
+    sub1: 4,
+    sub2: 2,
+    sub3: 2,
+    sub4: 2,
+    sub5: 4,
+  };
+
   const PRE_PHD_DEFINITIONS = [
-    { code: 'PHD101', name: 'Research Methodology', sub: 'Sub 1' },
-    { code: 'PHD601', name: 'Research and Publication Ethics', sub: 'Sub 2' },
-    { code: 'PHD602', name: 'Pedagogy', sub: 'Sub 3' },
-    { code: 'PHD211', name: 'Advanced Independent Study', sub: 'Sub 4' },
-    { code: 'PHD620', name: 'Bioanalytical Technique', sub: 'Sub 5' },
+    { code: 'PHD101', name: 'Research Methodology', sub: 'Sub 1', credits: 4 },
+    { code: 'PHD601', name: 'Research and Publication Ethics', sub: 'Sub 2', credits: 2 },
+    { code: 'PHD602', name: 'Pedagogy', sub: 'Sub 3', credits: 2 },
+    { code: 'PHD211', name: 'Advanced Independent Study', sub: 'Sub 4', credits: 2 },
+    { code: 'PHD620', name: 'Bioanalytical Technique', sub: 'Sub 5', credits: 4 },
   ];
+
+  const getCourseCredits = (courseCode?: string | null, dbCredits?: number | null, subKey?: SubKey): number | null => {
+    if (courseCode) {
+      const def = PRE_PHD_DEFINITIONS.find(p => p.code === courseCode.toUpperCase());
+      if (def) return def.credits;
+    }
+    if (typeof dbCredits === 'number' && dbCredits > 0) return dbCredits;
+    if (subKey) return SUB_CREDITS[subKey];
+    return null;
+  };
 
   const syncSubForms = (coursesList: any[], examsList: any[]) => {
     const c101 = coursesList.find(c => c.courseCode === 'PHD101');
@@ -218,6 +246,11 @@ export default function ExamsView({
               examDateStr = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
             } catch {}
           }
+        } else {
+          if (prev[key].existingExamId) {
+            examDateStr = "";
+          }
+          existingExamId = undefined;
         }
 
         next[key] = {
@@ -285,7 +318,7 @@ export default function ExamsView({
         }
       }
 
-      // 2. Load scholar-specific enrolled courses
+      // 2. Load scholar-specific enrolled courses & credit/CGPA summary
       if (scholarRes.ok) {
         const data = await scholarRes.json();
         if (data.scholar?.courses) {
@@ -293,6 +326,17 @@ export default function ExamsView({
             if (sc.course?.id) courseMap.set(sc.course.id, sc.course);
           });
         }
+        const loadedPass = data.scholar?.passCredit !== null && data.scholar?.passCredit !== undefined
+          ? String(data.scholar.passCredit)
+          : "";
+        const loadedCgpa = data.scholar?.cgpa !== null && data.scholar?.cgpa !== undefined
+          ? String(data.scholar.cgpa)
+          : "";
+        setPassCredit(loadedPass);
+        setCgpa(loadedCgpa);
+        setDraftPassCredit(loadedPass);
+        setDraftCgpa(loadedCgpa);
+        setVcVerified(Boolean(data.scholar?.courseWorkVerifiedByVc));
       }
 
       const allCoursesList = Array.from(courseMap.values());
@@ -301,7 +345,18 @@ export default function ExamsView({
         const isPhdB = (b.courseCode || '').startsWith('PHD');
         if (isPhdA && !isPhdB) return -1;
         if (!isPhdA && isPhdB) return 1;
-        return (a.courseCode || '').localeCompare(b.courseCode || '');
+        const getOverallResult = (passVal: string, cgpaVal: string): "PASS" | "FAIL" | null => {
+    if (passVal === "" || cgpaVal === "") return null;
+    const passNum = Number(passVal);
+    const cgpaNum = Number(cgpaVal);
+    if (isNaN(passNum) || isNaN(cgpaNum)) return null;
+    return totalSelectedCredits > 0 && passNum === totalSelectedCredits && cgpaNum >= 6 ? "PASS" : "FAIL";
+  };
+
+  const overallResult = getOverallResult(passCredit, cgpa);
+  const draftResult = getOverallResult(draftPassCredit, draftCgpa);
+
+  return (a.courseCode || '').localeCompare(b.courseCode || '');
       });
 
       setCourses(allCoursesList);
@@ -326,9 +381,13 @@ export default function ExamsView({
     } catch (e) {}
   };
 
-  // Keep a stable ref so the event listener always calls the latest fetchExams
+  // Keep stable refs so the event listener always calls the latest fetch functions
   const fetchExamsRef = useRef(fetchExams);
-  useEffect(() => { fetchExamsRef.current = fetchExams; });
+  const fetchScholarCoursesRef = useRef(fetchScholarCourses);
+  useEffect(() => {
+    fetchExamsRef.current = fetchExams;
+    fetchScholarCoursesRef.current = fetchScholarCourses;
+  });
 
   useEffect(() => {
     if (scholarId) {
@@ -338,7 +397,10 @@ export default function ExamsView({
 
   // Re-fetch when CSV bulk-upload completes (event fired from Header after upload)
   useEffect(() => {
-    const handleBulkUpdate = () => { fetchExamsRef.current(); };
+    const handleBulkUpdate = () => {
+      fetchExamsRef.current();
+      fetchScholarCoursesRef.current();
+    };
     window.addEventListener("exam-csv-updated", handleBulkUpdate);
     return () => window.removeEventListener("exam-csv-updated", handleBulkUpdate);
   }, []);
@@ -389,6 +451,7 @@ export default function ExamsView({
         if (subKey === 'sub5' && item.isCustom) {
           payload.customCourseCode = item.customCourseCode?.trim();
           payload.customCourseName = item.customCourseName?.trim();
+          payload.credits = SUB_CREDITS.sub5;
         }
 
         const existingExam = exams.find(e => e.id === item.existingExamId || (item.courseId && e.courseId === item.courseId));
@@ -466,6 +529,84 @@ export default function ExamsView({
   );
   const displayCourseOptions = prePhdCourses.length > 0 ? prePhdCourses : courses;
 
+  const handleSaveCreditSummary = async () => {
+    setSavingCredits(true);
+    try {
+      const res = await fetch(`/api/scholars/${scholarId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          passCredit: draftPassCredit === "" ? null : Number(draftPassCredit),
+          cgpa: draftCgpa === "" ? null : Number(draftCgpa),
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        const savedPass = data.scholar?.passCredit !== null && data.scholar?.passCredit !== undefined
+          ? String(data.scholar.passCredit)
+          : "";
+        const savedCgpa = data.scholar?.cgpa !== null && data.scholar?.cgpa !== undefined
+          ? String(data.scholar.cgpa)
+          : "";
+        setPassCredit(savedPass);
+        setCgpa(savedCgpa);
+        setDraftPassCredit(savedPass);
+        setDraftCgpa(savedCgpa);
+        setIsEditingCredits(false);
+        toast.success("Pass Credit & CGPA saved");
+      } else {
+        toast.error(data.error || "Failed to save Pass Credit & CGPA");
+      }
+    } catch (e) {
+      toast.error("An error occurred while saving");
+    } finally {
+      setSavingCredits(false);
+    }
+  };
+
+  const handleVerifyByVc = async () => {
+    setVerifyingVc(true);
+    try {
+      const res = await fetch(`/api/scholars/${scholarId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ courseWorkVerifiedByVc: true }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setVcVerified(Boolean(data.scholar?.courseWorkVerifiedByVc ?? true));
+        toast.success("Course work verified by VC");
+      } else {
+        toast.error(data.error || "Failed to verify by VC");
+      }
+    } catch (e) {
+      toast.error("An error occurred while verifying");
+    } finally {
+      setVerifyingVc(false);
+    }
+  };
+
+  const totalSelectedCredits = (() => {
+    const seenCourseIds = new Set<string>();
+    return exams.reduce((sum, exam) => {
+      if (exam.courseId && seenCourseIds.has(exam.courseId)) return sum;
+      if (exam.courseId) seenCourseIds.add(exam.courseId);
+      const credits = getCourseCredits(exam.course?.courseCode, exam.course?.credits);
+      return sum + (credits ?? 0);
+    }, 0);
+  })();
+
+  const getOverallResult = (passVal: string, cgpaVal: string): "PASS" | "FAIL" | null => {
+    if (passVal === "" || cgpaVal === "") return null;
+    const passNum = Number(passVal);
+    const cgpaNum = Number(cgpaVal);
+    if (isNaN(passNum) || isNaN(cgpaNum)) return null;
+    return totalSelectedCredits > 0 && passNum === totalSelectedCredits && cgpaNum >= 6 ? "PASS" : "FAIL";
+  };
+
+  const overallResult = getOverallResult(passCredit, cgpa);
+  const draftResult = getOverallResult(draftPassCredit, draftCgpa);
+
   return (
     <div className="p-6 md:p-8 flex-1 space-y-8">
       <div className="flex items-center justify-between mb-4 border-b border-border pb-2">
@@ -474,7 +615,7 @@ export default function ExamsView({
 
       {isCoordinator && displayCourseOptions.length > 0 && (
         <form onSubmit={handleSubmit} className="p-6 rounded-[5px] border border-border bg-surface shadow-sm space-y-6">
-          <div className="flex items-center justify-between border-b border-border pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-3">
             <div>
               <h4 className="text-sm font-bold text-primary flex items-center gap-2 uppercase tracking-wider">
                 <Plus className="w-4 h-4" /> Schedule Pre Ph.D Course Work Exams
@@ -482,6 +623,118 @@ export default function ExamsView({
               <p className="text-xs text-muted mt-0.5">
                 Each subject has its own separate Exam Type, Exam Date, Start Time, and End Time.
               </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <div className="flex items-center gap-2 px-3 py-1.5 rounded-[5px] bg-amber-50 border border-amber-200 text-amber-800">
+                <span className="text-[11px] font-semibold uppercase tracking-wider">Take Credit:</span>
+                <span className="text-sm font-bold">{totalSelectedCredits}</span>
+              </div>
+
+              {isEditingCredits ? (
+                <div className="flex flex-wrap items-center gap-2 p-1.5 rounded-[5px] bg-background border border-border">
+                  <div className="flex items-center gap-1.5">
+                    <label className="text-[11px] font-semibold text-muted uppercase">Pass Credit:</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={totalSelectedCredits}
+                      step={1}
+                      value={draftPassCredit}
+                      onChange={e => setDraftPassCredit(e.target.value)}
+                      placeholder="0"
+                      className="w-16 px-2 py-1 rounded-[4px] border border-border bg-surface text-xs font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <label className="text-[11px] font-semibold text-muted uppercase">CGPA:</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={10}
+                      step={0.01}
+                      value={draftCgpa}
+                      onChange={e => setDraftCgpa(e.target.value)}
+                      placeholder="0.00"
+                      className="w-20 px-2 py-1 rounded-[4px] border border-border bg-surface text-xs font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                    />
+                  </div>
+                  {draftResult && (
+                    <span className={`px-2 py-1 rounded-[4px] text-[11px] font-bold uppercase tracking-wider border ${
+                      draftResult === "PASS"
+                        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                        : "bg-red-50 text-red-700 border-red-200"
+                    }`}>
+                      {draftResult}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleSaveCreditSummary}
+                    disabled={savingCredits}
+                    className="px-2.5 py-1 rounded-[4px] bg-primary hover:bg-primary-hover text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                  >
+                    {savingCredits ? "Saving..." : "Save"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDraftPassCredit(passCredit);
+                      setDraftCgpa(cgpa);
+                      setIsEditingCredits(false);
+                    }}
+                    className="px-2 py-1 rounded-[4px] border border-border bg-surface hover:bg-surface-hover text-xs font-medium text-muted cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center gap-2 px-3 py-1.5 rounded-[5px] bg-emerald-50 border border-emerald-200 text-emerald-800">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider">Pass Credit:</span>
+                    <span className="text-sm font-bold">{passCredit !== "" ? passCredit : "—"}</span>
+                  </div>
+                  <div className="flex items-center gap-2 px-3 py-1.5 rounded-[5px] bg-blue-50 border border-blue-200 text-blue-800">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider">CGPA:</span>
+                    <span className="text-sm font-bold">{cgpa !== "" ? cgpa : "—"}</span>
+                  </div>
+                  {overallResult && (
+                    <div className={`flex items-center gap-1.5 px-3 py-1.5 rounded-[5px] border text-xs font-bold uppercase tracking-wider ${
+                      overallResult === "PASS"
+                        ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                        : "bg-red-50 border-red-200 text-red-700"
+                    }`}>
+                      {overallResult}
+                    </div>
+                  )}
+                  {isCoordinator && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDraftPassCredit(passCredit);
+                        setDraftCgpa(cgpa);
+                        setIsEditingCredits(true);
+                      }}
+                      className="px-2.5 py-1.5 rounded-[5px] border border-primary/30 bg-primary/5 hover:bg-primary/10 text-primary text-xs font-semibold transition-colors cursor-pointer"
+                    >
+                      {passCredit !== "" || cgpa !== "" ? "Edit" : "+ Add"}
+                    </button>
+                  )}
+                  {vcVerified ? (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[5px] bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold uppercase tracking-wider">
+                      ✓ Verified by VC
+                    </span>
+                  ) : isVC && passCredit !== "" && cgpa !== "" ? (
+                    <button
+                      type="button"
+                      onClick={handleVerifyByVc}
+                      disabled={verifyingVc}
+                      className="px-3 py-1.5 rounded-[5px] bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
+                    >
+                      {verifyingVc ? "Verifying..." : "Verify by VC"}
+                    </button>
+                  ) : null}
+                </>
+              )}
             </div>
           </div>
 
@@ -498,8 +751,20 @@ export default function ExamsView({
                 const codeDisplay = (subKey === 'sub5' && subItem.isCustom && subItem.customCourseCode)
                   ? subItem.customCourseCode
                   : course?.courseCode;
+                const subCredits = getCourseCredits(codeDisplay, course?.credits, subKey);
 
-                return (
+                const getOverallResult = (passVal: string, cgpaVal: string): "PASS" | "FAIL" | null => {
+    if (passVal === "" || cgpaVal === "") return null;
+    const passNum = Number(passVal);
+    const cgpaNum = Number(cgpaVal);
+    if (isNaN(passNum) || isNaN(cgpaNum)) return null;
+    return totalSelectedCredits > 0 && passNum === totalSelectedCredits && cgpaNum >= 6 ? "PASS" : "FAIL";
+  };
+
+  const overallResult = getOverallResult(passCredit, cgpa);
+  const draftResult = getOverallResult(draftPassCredit, draftCgpa);
+
+  return (
                   <button
                     key={subKey}
                     type="button"
@@ -514,6 +779,11 @@ export default function ExamsView({
                     {codeDisplay && (
                       <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${isSelected ? 'bg-white/20 text-white' : 'bg-surface text-muted'}`}>
                         {codeDisplay}
+                      </span>
+                    )}
+                    {subCredits !== null && (
+                      <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${isSelected ? 'bg-white/15 text-white' : 'bg-amber-50 text-amber-700 border border-amber-200/70'}`}>
+                        {subCredits} Cr
                       </span>
                     )}
                     {isScheduled && (
@@ -536,17 +806,38 @@ export default function ExamsView({
                 : selectedCourse
                 ? `${selectedCourse.courseCode} - ${selectedCourse.courseName}`
                 : `Pre Ph.D Subject ${activeSubNum}`;
+              const activeCredits = getCourseCredits(
+                isCustomSub5 ? item.customCourseCode : selectedCourse?.courseCode,
+                selectedCourse?.credits,
+                activeSubKey
+              );
 
-              return (
+              const getOverallResult = (passVal: string, cgpaVal: string): "PASS" | "FAIL" | null => {
+    if (passVal === "" || cgpaVal === "") return null;
+    const passNum = Number(passVal);
+    const cgpaNum = Number(cgpaVal);
+    if (isNaN(passNum) || isNaN(cgpaNum)) return null;
+    return totalSelectedCredits > 0 && passNum === totalSelectedCredits && cgpaNum >= 6 ? "PASS" : "FAIL";
+  };
+
+  const overallResult = getOverallResult(passCredit, cgpa);
+  const draftResult = getOverallResult(draftPassCredit, draftCgpa);
+
+  return (
                 <div className="p-5 rounded-[5px] border border-border bg-slate-50/60 shadow-none space-y-5">
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-3">
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex items-center gap-2.5 flex-wrap">
                       <span className="px-2.5 py-0.5 rounded-[5px] text-xs font-bold uppercase tracking-wider bg-primary/10 text-primary border border-primary/20">
                         Sub {activeSubNum}
                       </span>
                       <span className="text-xs font-semibold text-foreground">
                         {courseDisplay}
                       </span>
+                      {activeCredits !== null && (
+                        <span className="px-2 py-0.5 rounded-[5px] text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                          {activeCredits} Credits
+                        </span>
+                      )}
                     </div>
 
                     {item.existingExamId ? (
@@ -630,11 +921,25 @@ export default function ExamsView({
                           className="w-full px-3 py-2 rounded-[5px] border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 text-xs font-medium"
                         >
                           <option value="">Select Subject</option>
-                          {displayCourseOptions.map(c => (
-                            <option key={c.id} value={c.id}>
-                              {c.courseCode} - {c.courseName}
-                            </option>
-                          ))}
+                          {displayCourseOptions.map(c => {
+                            const credits = getCourseCredits(c.courseCode, c.credits);
+                            const getOverallResult = (passVal: string, cgpaVal: string): "PASS" | "FAIL" | null => {
+    if (passVal === "" || cgpaVal === "") return null;
+    const passNum = Number(passVal);
+    const cgpaNum = Number(cgpaVal);
+    if (isNaN(passNum) || isNaN(cgpaNum)) return null;
+    return totalSelectedCredits > 0 && passNum === totalSelectedCredits && cgpaNum >= 6 ? "PASS" : "FAIL";
+  };
+
+  const overallResult = getOverallResult(passCredit, cgpa);
+  const draftResult = getOverallResult(draftPassCredit, draftCgpa);
+
+  return (
+                              <option key={c.id} value={c.id}>
+                                {c.courseCode} - {c.courseName}{credits !== null ? ` (${credits} Credits)` : ''}
+                              </option>
+                            );
+                          })}
                           {activeSubKey === 'sub5' && (
                             <option value="__CUSTOM__">✍️ + Enter Custom Subject (Code & Name)...</option>
                           )}
@@ -728,6 +1033,49 @@ export default function ExamsView({
         </div>
       )}
 
+      {!isCoordinator && (isVC || vcVerified || passCredit !== "" || cgpa !== "") && (
+        <div className="p-4 rounded-[5px] border border-border bg-surface shadow-sm flex flex-wrap items-center justify-between gap-3">
+          <span className="text-xs font-bold text-primary uppercase tracking-wider">Course Work Credit Summary</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-[5px] bg-amber-50 border border-amber-200 text-amber-800">
+              <span className="text-[11px] font-semibold uppercase tracking-wider">Take Credit:</span>
+              <span className="text-sm font-bold">{totalSelectedCredits}</span>
+            </div>
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-[5px] bg-emerald-50 border border-emerald-200 text-emerald-800">
+              <span className="text-[11px] font-semibold uppercase tracking-wider">Pass Credit:</span>
+              <span className="text-sm font-bold">{passCredit !== "" ? passCredit : "—"}</span>
+            </div>
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-[5px] bg-blue-50 border border-blue-200 text-blue-800">
+              <span className="text-[11px] font-semibold uppercase tracking-wider">CGPA:</span>
+              <span className="text-sm font-bold">{cgpa !== "" ? cgpa : "—"}</span>
+            </div>
+            {overallResult && (
+              <div className={`flex items-center gap-1.5 px-3 py-1.5 rounded-[5px] border text-xs font-bold uppercase tracking-wider ${
+                overallResult === "PASS"
+                  ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                  : "bg-red-50 border-red-200 text-red-700"
+              }`}>
+                {overallResult}
+              </div>
+            )}
+            {vcVerified ? (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[5px] bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold uppercase tracking-wider">
+                ✓ Verified by VC
+              </span>
+            ) : isVC && passCredit !== "" && cgpa !== "" ? (
+              <button
+                type="button"
+                onClick={handleVerifyByVc}
+                disabled={verifyingVc}
+                className="px-3 py-1.5 rounded-[5px] bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
+              >
+                {verifyingVc ? "Verifying..." : "Verify by VC"}
+              </button>
+            ) : null}
+          </div>
+        </div>
+      )}
+
       <div>
         <h4 className="text-xs font-bold text-muted uppercase tracking-wider border-b border-border pb-2 mb-4">Scheduled Exams</h4>
         {exams.length === 0 ? (
@@ -761,6 +1109,14 @@ export default function ExamsView({
                         ) : null;
                       })()}
                       <h5 className="text-sm font-bold text-foreground">{exam.course?.courseCode} - {exam.course?.courseName}</h5>
+                      {(() => {
+                        const examCredits = getCourseCredits(exam.course?.courseCode, exam.course?.credits);
+                        return examCredits !== null ? (
+                          <span className="px-2 py-0.5 rounded-[5px] text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                            {examCredits} Credits
+                          </span>
+                        ) : null;
+                      })()}
                     </div>
                     <div className="flex items-center gap-3 text-xs text-muted font-medium">
                       <span className="flex items-center gap-1.5"><Calendar className="w-3 h-3" /> {formatExamDate(exam.examDate)}</span>
@@ -773,23 +1129,13 @@ export default function ExamsView({
                         <div className={`px-2.5 py-0.5 rounded-[5px] font-bold uppercase tracking-wider ${result.result === 'PASS' ? 'bg-success-light/30 text-success' : result.result === 'FAIL' ? 'bg-danger-light/30 text-danger' : 'bg-warning-light/30 text-warning'}`}>
                           {result.result.replace(/_/g, ' ')}
                         </div>
-                        {result.verificationStatus === 'VERIFIED_RDC' ? (
-                          <div className="flex items-center gap-1.5 text-success font-bold bg-success-light/30 px-2.5 py-0.5 rounded-[5px] uppercase tracking-wider">
-                            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                            VERIFIED BY RDC
-                          </div>
-                        ) : (
-                          <div className="text-warning bg-warning-light/30 px-2.5 py-0.5 rounded-[5px] font-bold uppercase tracking-wider">
-                            Pending RDC Verification
-                          </div>
-                        )}
                       </div>
                     )}
                   </div>
                 </div>
                 <div className="text-right flex flex-col items-end justify-between min-w-[120px]">
                   <div className="flex gap-2">
-                    {isCoordinator && result?.verificationStatus !== 'VERIFIED_RDC' && (
+                    {isCoordinator && (
                       <>
                         <button onClick={() => handleEditClick(exam)} className="p-1.5 text-muted hover:text-primary transition-colors rounded hover:bg-surface-hover" title="Edit Exam">
                           <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2-2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
@@ -806,21 +1152,12 @@ export default function ExamsView({
                     }`}>
                       {exam.status}
                     </span>
-                    {isCoordinator && result?.verificationStatus !== 'VERIFIED_RDC' && (
+                    {isCoordinator && (
                       <button 
                         onClick={() => openResultModal(exam)}
                         className="text-xs px-4 py-2 border border-border hover:bg-surface-hover text-foreground font-semibold rounded-[5px] transition-colors whitespace-nowrap shadow-sm"
                       >
                         {result ? 'Edit Result' : 'Add Result'}
-                      </button>
-                    )}
-                    {isRdcMember && result && result.verificationStatus !== 'VERIFIED_RDC' && (
-                      <button 
-                        onClick={() => handleVerifyResult(exam.id)}
-                        disabled={verifyingResultId === exam.id}
-                        className="text-xs px-4 py-2 bg-success hover:bg-success-hover text-white font-semibold rounded-[5px] shadow-sm transition-colors whitespace-nowrap disabled:opacity-50"
-                      >
-                        {verifyingResultId === exam.id ? 'Verifying...' : 'Verify Result'}
                       </button>
                     )}
                   </div>

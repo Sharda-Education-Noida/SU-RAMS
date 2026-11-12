@@ -32,13 +32,32 @@ export async function GET(req: NextRequest) {
     departmentId = deptVal.value;
   }
 
-  const supervisors = await prisma.user.findMany({
-    where: {
-      role: { name: 'SUPERVISOR' },
-      ...(departmentId ? { departmentId } : {})
-    },
-    orderBy: { createdAt: 'desc' }
-  });
+  const [supervisors, coSupervisors, rdcMembers] = await Promise.all([
+    prisma.user.findMany({
+      where: {
+        role: { name: 'SUPERVISOR' },
+        ...(departmentId ? { departmentId } : {})
+      },
+      orderBy: { createdAt: 'desc' }
+    }),
+    prisma.user.findMany({
+      where: {
+        role: { name: 'CO_SUPERVISOR' },
+        ...(departmentId ? { departmentId } : {})
+      },
+      orderBy: { createdAt: 'desc' }
+    }),
+    prisma.user.findMany({
+      where: {
+        role: { name: 'RDC_MEMBER' }
+      },
+      orderBy: { createdAt: 'desc' }
+    })
+  ]);
 
-  return NextResponse.json({ supervisors: stripSensitiveUserData(supervisors) });
+  return NextResponse.json({
+    supervisors: stripSensitiveUserData(supervisors),
+    coSupervisors: stripSensitiveUserData(coSupervisors),
+    rdcMembers: stripSensitiveUserData(rdcMembers)
+  });
 }

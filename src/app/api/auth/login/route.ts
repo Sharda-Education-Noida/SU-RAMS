@@ -47,6 +47,37 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Account is disabled' }, { status: 403 });
     }
 
+    if (user.role.name === 'STUDENT' || user.role.name === 'SCHOLAR') {
+      const scholar = await prisma.scholar.findUnique({
+        where: { email: user.email },
+        select: { id: true, status: true }
+      });
+      if (scholar) {
+        if (scholar.status === 'WITHDRAW') {
+          return NextResponse.json(
+            { error: 'Login blocked: Your Ph.D. status is Withdraw.' },
+            { status: 403 }
+          );
+        }
+        const awardDoc = await prisma.scholarDocument.findFirst({
+          where: { scholarId: scholar.id, documentType: 'AWARD_THESIS_CONFIG' },
+          orderBy: { updatedAt: 'desc' }
+        });
+        if (awardDoc?.remarks) {
+          try {
+            const awardData = JSON.parse(awardDoc.remarks);
+            const phdStatus = awardData?.phdStatus || awardData?.progressStatus;
+            if (phdStatus === 'WITHDRAW') {
+              return NextResponse.json(
+                { error: 'Login blocked: Your Ph.D. status is Withdraw.' },
+                { status: 403 }
+              );
+            }
+          } catch {}
+        }
+      }
+    }
+
     const isPasswordValid = await bcrypt.compare(safePassword, user.passwordHash);
 
     if (!isPasswordValid) {

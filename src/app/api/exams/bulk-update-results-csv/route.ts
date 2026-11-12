@@ -173,8 +173,75 @@ export async function POST(req: NextRequest) {
       const rawCourse = row["coursecode"] || row["course"] || row["subject"] || row["subjectcode"] || row["subcode"] || row["sub"] || row["courseid"];
       const rawDate = row["examdate"] || row["date"];
 
+      // Summary-level upload (Pass GPA -> passCredit, CGPA -> cgpa by System ID, not subject-wise)
+      const passGpaRaw = row["passgpa"] ?? row["passcredit"] ?? row["passcredits"];
+      const cgpaRaw = row["cgpa"];
+      const passFailRaw = row["passfail"] || resultRaw;
+
+      if (!marksObtainedRaw && (passGpaRaw !== undefined || cgpaRaw !== undefined)) {
+        const scholar = allDbScholars.find(
+          (s) =>
+            s.id === systemId ||
+            (s.scholarId && s.scholarId.toLowerCase() === systemId.toLowerCase()) ||
+            (s.enrollmentNumber && s.enrollmentNumber.toLowerCase() === systemId.toLowerCase())
+        );
+
+        if (!scholar) {
+          if (!skippedIds.includes(systemId)) {
+            skippedIds.push(systemId);
+          }
+          continue;
+        }
+
+        let parsedPassCredit: number | undefined = undefined;
+        if (passGpaRaw !== undefined && String(passGpaRaw).trim() !== "") {
+          const val = parseFloat(String(passGpaRaw));
+          if (isNaN(val) || val < 0) {
+            errors.push(`Row ${i + 1} (${systemId}): Invalid Pass GPA value "${passGpaRaw}".`);
+            continue;
+          }
+          parsedPassCredit = Math.round(val);
+        }
+
+        let parsedCgpa: number | undefined = undefined;
+        if (cgpaRaw !== undefined && String(cgpaRaw).trim() !== "") {
+          const val = parseFloat(String(cgpaRaw));
+          if (isNaN(val) || val < 0 || val > 10) {
+            errors.push(`Row ${i + 1} (${systemId}): Invalid CGPA value "${cgpaRaw}".`);
+            continue;
+          }
+          parsedCgpa = Math.round(val * 1000) / 1000;
+        }
+
+        if (parsedPassCredit === undefined && parsedCgpa === undefined) {
+          errors.push(`Row ${i + 1} (${systemId}): Missing Pass GPA or CGPA value.`);
+          continue;
+        }
+
+        await prisma.scholar.update({
+          where: { id: scholar.id },
+          data: {
+            ...(parsedPassCredit !== undefined ? { passCredit: parsedPassCredit } : {}),
+            ...(parsedCgpa !== undefined ? { cgpa: parsedCgpa } : {}),
+          },
+        });
+
+        updatedCount++;
+        const summaryResult = passFailRaw
+          ? resolveResult(String(passFailRaw))
+          : (parsedCgpa !== undefined && parsedCgpa >= 6 ? "PASS" : "FAIL");
+        matchedScholars.push({
+          systemId: scholar.scholarId || systemId,
+          name: `${scholar.firstName} ${scholar.lastName}`,
+          marks: `Pass Credit: ${parsedPassCredit ?? scholar.passCredit ?? "-"}, CGPA: ${parsedCgpa ?? scholar.cgpa ?? "-"}`,
+          result: summaryResult,
+          action: "Updated Credit & CGPA",
+        });
+        continue;
+      }
+
       if (!marksObtainedRaw) {
-        errors.push(`Row ${i + 1} (${systemId}): Missing Marks Obtained.`);
+        errors.push(`Row ${i + 1} (${systemId}): Missing Marks Obtained (or Pass GPA / CGPA).`);
         continue;
       }
 

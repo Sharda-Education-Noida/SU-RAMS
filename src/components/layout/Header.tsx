@@ -198,11 +198,8 @@ export default function Header() {
     } else {
       fileName = "exam_results_sample.xlsx";
       sampleData = [
-        { "System ID": "3443345", "Subject Code": "PHD101", "Marks Obtained": 85, "Maximum Marks": 100, "Result": "Pass", "Remarks": "Excellent" },
-        { "System ID": "3443345", "Subject Code": "PHD601", "Marks Obtained": 78, "Maximum Marks": 100, "Result": "Pass", "Remarks": "Good" },
-        { "System ID": "3443345", "Subject Code": "PHD602", "Marks Obtained": 82, "Maximum Marks": 100, "Result": "Pass", "Remarks": "Very Good" },
-        { "System ID": "3443345", "Subject Code": "PHD211", "Marks Obtained": 74, "Maximum Marks": 100, "Result": "Pass", "Remarks": "Good" },
-        { "System ID": "3443345", "Subject Code": "PHD620", "Marks Obtained": 88, "Maximum Marks": 100, "Result": "Pass", "Remarks": "Outstanding" },
+        { "System ID": "2025100481", "Student Name": "Rajesh Vijay Parab", "Take GPA": 14.0, "Pass GPA": 14.0, "SGPA": 7.0, "CGPA": 7.0, "Pass/fail": "Pass" },
+        { "System ID": "2025102828", "Student Name": "Vivek Kumar Pandey", "Take GPA": 14.0, "Pass GPA": 8.0, "SGPA": 6.25, "CGPA": 3.571, "Pass/fail": "Fail" },
       ];
     }
 
@@ -229,11 +226,8 @@ export default function Header() {
     } else {
       fileName = "exam_results_sample.csv";
       sampleData = [
-        { "System ID": "3443345", "Subject Code": "PHD101", "Marks Obtained": 85, "Maximum Marks": 100, "Result": "Pass", "Remarks": "Excellent" },
-        { "System ID": "3443345", "Subject Code": "PHD601", "Marks Obtained": 78, "Maximum Marks": 100, "Result": "Pass", "Remarks": "Good" },
-        { "System ID": "3443345", "Subject Code": "PHD602", "Marks Obtained": 82, "Maximum Marks": 100, "Result": "Pass", "Remarks": "Very Good" },
-        { "System ID": "3443345", "Subject Code": "PHD211", "Marks Obtained": 74, "Maximum Marks": 100, "Result": "Pass", "Remarks": "Good" },
-        { "System ID": "3443345", "Subject Code": "PHD620", "Marks Obtained": 88, "Maximum Marks": 100, "Result": "Pass", "Remarks": "Outstanding" },
+        { "System ID": "2025100481", "Student Name": "Rajesh Vijay Parab", "Take GPA": 14.0, "Pass GPA": 14.0, "SGPA": 7.0, "CGPA": 7.0, "Pass/fail": "Pass" },
+        { "System ID": "2025102828", "Student Name": "Vivek Kumar Pandey", "Take GPA": 14.0, "Pass GPA": 8.0, "SGPA": 6.25, "CGPA": 3.571, "Pass/fail": "Fail" },
       ];
     }
 

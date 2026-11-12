@@ -20,11 +20,38 @@ export async function GET(request: NextRequest) {
 
     if (!user) return NextResponse.json({ error: 'User not found' }, { status: 404 });
 
+    if (user.role.name === 'STUDENT' || user.role.name === 'SCHOLAR') {
+      const scholar = await prisma.scholar.findUnique({
+        where: { email: user.email },
+        select: { id: true, status: true }
+      });
+      if (scholar) {
+        if (scholar.status === 'WITHDRAW') {
+          return NextResponse.json({ error: 'Account withdrawn' }, { status: 403 });
+        }
+        const awardDoc = await prisma.scholarDocument.findFirst({
+          where: { scholarId: scholar.id, documentType: 'AWARD_THESIS_CONFIG' },
+          orderBy: { updatedAt: 'desc' }
+        });
+        if (awardDoc?.remarks) {
+          try {
+            const awardData = JSON.parse(awardDoc.remarks);
+            const phdStatus = awardData?.phdStatus || awardData?.progressStatus;
+            if (phdStatus === 'WITHDRAW') {
+              return NextResponse.json({ error: 'Account withdrawn' }, { status: 403 });
+            }
+          } catch {}
+        }
+      }
+    }
+
     const roleMap: Record<string, string> = {
       'SUPER_ADMIN': 'Administrator',
       'VC': 'Vice Chancellor',
-      'RDC_ADMIN': 'RDC Member',
+      'RDC_ADMIN': 'RDC Admin',
+      'RDC_MEMBER': 'RDC Member',
       'SUPERVISOR': 'Supervisor',
+      'CO_SUPERVISOR': 'Co-Supervisor',
       'DEAN': 'Dean',
       'DEAN_RESEARCH': 'Dean Research',
       'HOD': 'Head of Department',

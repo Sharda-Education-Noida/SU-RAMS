@@ -82,6 +82,8 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
   const [schools, setSchools] = useState<any[]>([]);
   const [departments, setDepartments] = useState<any[]>([]);
   const [supervisors, setSupervisors] = useState<any[]>([]);
+  const [coSupervisors, setCoSupervisors] = useState<any[]>([]);
+  const [rdcMembers, setRdcMembers] = useState<any[]>([]);
   const [courses, setCourses] = useState<any[]>([]);
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [scholarDetails, setScholarDetails] = useState<any>(null);
@@ -228,6 +230,9 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
     program: '',
     status: 'ACTIVE',
     supervisorId: '',
+    coSupervisorId: '',
+    rdcMember1Id: '',
+    rdcMember2Id: '',
     courseIds: [] as string[]
   }), []);
   
@@ -250,7 +255,12 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
       if (deptsRes.ok) setDepartments((await deptsRes.json()).departments || []);
       if (authRes.ok) setCurrentUser(await authRes.json());
       if (coursesRes.ok) setCourses((await coursesRes.json()).courses || []);
-      if (supRes.ok) setSupervisors((await supRes.json()).supervisors || []);
+      if (supRes.ok) {
+        const supData = await supRes.json();
+        setSupervisors(supData.supervisors || []);
+        setCoSupervisors(supData.coSupervisors || []);
+        setRdcMembers(supData.rdcMembers || []);
+      }
     } catch (e) {
       console.error(e);
     }
@@ -286,6 +296,9 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
           program: fullScholar.program || '',
           status: fullScholar.status,
           supervisorId: fullScholar.supervisor?.supervisorId ? String(fullScholar.supervisor.supervisorId) : '',
+          coSupervisorId: fullScholar.supervisor?.coSupervisorId ? String(fullScholar.supervisor.coSupervisorId) : '',
+          rdcMember1Id: fullScholar.supervisor?.rdcMember1Id ? String(fullScholar.supervisor.rdcMember1Id) : '',
+          rdcMember2Id: fullScholar.supervisor?.rdcMember2Id ? String(fullScholar.supervisor.rdcMember2Id) : '',
           courseIds: fullScholar.courses?.map((c: any) => String(c.courseId)) || []
         });
         checkMatriculationStatus(fullScholar.id, fullScholar.mode);
@@ -836,6 +849,9 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
                       const currentCourseId = formData.courseIds?.[0];
                       const currentCourse = courses.find(c => c.id === currentCourseId);
                       const currentSupervisor = supervisors.find(s => s.id === formData.supervisorId);
+                      const currentCoSupervisor = coSupervisors.find(s => s.id === formData.coSupervisorId);
+                      const currentRdcMember1 = rdcMembers.find(s => s.id === formData.rdcMember1Id);
+                      const currentRdcMember2 = rdcMembers.find(s => s.id === formData.rdcMember2Id);
 
                       const currentStatus = currentScholar?.supervisor?.status;
                       const canVerifyRdc = isRdcMember && currentStatus !== 'VERIFIED_RDC';
@@ -873,6 +889,24 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
                                   <label className="block text-xs font-medium text-slate-500 mb-1">Assigned Supervisor</label>
                                   <div className="text-sm font-medium text-slate-800">
                                     {currentSupervisor ? `${currentSupervisor.name} (${currentSupervisor.email})` : 'No supervisor assigned yet'}
+                                  </div>
+                                </div>
+                                <div>
+                                  <label className="block text-xs font-medium text-slate-500 mb-1">Assigned Co-Supervisor (Optional)</label>
+                                  <div className="text-sm font-medium text-slate-800">
+                                    {currentCoSupervisor ? `${currentCoSupervisor.name} (${currentCoSupervisor.email})` : 'Not assigned'}
+                                  </div>
+                                </div>
+                                <div>
+                                  <label className="block text-xs font-medium text-slate-500 mb-1">RDC Member 1</label>
+                                  <div className="text-sm font-medium text-slate-800">
+                                    {currentRdcMember1 ? `${currentRdcMember1.name} (${currentRdcMember1.email})` : 'Not assigned'}
+                                  </div>
+                                </div>
+                                <div>
+                                  <label className="block text-xs font-medium text-slate-500 mb-1">RDC Member 2</label>
+                                  <div className="text-sm font-medium text-slate-800">
+                                    {currentRdcMember2 ? `${currentRdcMember2.name} (${currentRdcMember2.email})` : 'Not assigned'}
                                   </div>
                                 </div>
                               </div>
@@ -923,22 +957,74 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
                             </div>
                           </div>
 
-                          <div className="p-5 rounded-[5px] border border-blue-100 bg-blue-50/50">
-                            <h4 className="text-sm font-bold text-slate-800 mb-3">Supervisor Assignment</h4>
-                            <div className="relative">
-                              <label htmlFor="assignSupervisorSelect" className="block text-sm font-medium text-slate-600 mb-1.5">Assign Supervisor</label>
-                              <select 
-                                id="assignSupervisorSelect"
-                                name="assignSupervisorSelect"
-                                value={formData.supervisorId || ''} 
-                                onChange={(e) => setFormData({ ...formData, supervisorId: e.target.value })} 
-                                className="w-full px-4 py-2 rounded-[5px] border border-blue-200 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-sm"
-                              >
-                                <option value="">-- Select Supervisor --</option>
-                                {supervisors
-                                  .filter(s => !formData.departmentId || s.departmentId === formData.departmentId)
-                                  .map(s => <option key={s.id} value={s.id}>{s.name} ({s.email})</option>)}
-                              </select>
+                          <div className="p-5 rounded-[5px] border border-blue-100 bg-blue-50/50 space-y-4">
+                            <h4 className="text-sm font-bold text-slate-800">Supervisor Assignment</h4>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                              <div className="relative">
+                                <label htmlFor="assignSupervisorSelect" className="block text-sm font-medium text-slate-600 mb-1.5">Assign Supervisor</label>
+                                <select 
+                                  id="assignSupervisorSelect"
+                                  name="assignSupervisorSelect"
+                                  value={formData.supervisorId || ''} 
+                                  onChange={(e) => setFormData({ ...formData, supervisorId: e.target.value })} 
+                                  className="w-full px-4 py-2 rounded-[5px] border border-blue-200 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-sm"
+                                >
+                                  <option value="">-- Select Supervisor --</option>
+                                  {supervisors
+                                    .filter(s => !formData.departmentId || s.departmentId === formData.departmentId)
+                                    .map(s => <option key={s.id} value={s.id}>{s.name} ({s.email})</option>)}
+                                </select>
+                              </div>
+
+                              <div className="relative">
+                                <label htmlFor="assignCoSupervisorSelect" className="block text-sm font-medium text-slate-600 mb-1.5">
+                                  Assign Co-Supervisor <span className="text-xs text-slate-400 font-normal">(Optional)</span>
+                                </label>
+                                <select 
+                                  id="assignCoSupervisorSelect"
+                                  name="assignCoSupervisorSelect"
+                                  value={formData.coSupervisorId || ''} 
+                                  onChange={(e) => setFormData({ ...formData, coSupervisorId: e.target.value })} 
+                                  className="w-full px-4 py-2 rounded-[5px] border border-blue-200 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-sm"
+                                >
+                                  <option value="">-- Select Co-Supervisor (Optional) --</option>
+                                  {coSupervisors
+                                    .filter(s => !formData.departmentId || !s.departmentId || s.departmentId === formData.departmentId)
+                                    .map(s => <option key={s.id} value={s.id}>{s.name} ({s.email})</option>)}
+                                </select>
+                              </div>
+
+                              <div className="relative">
+                                <label htmlFor="assignRdcMember1Select" className="block text-sm font-medium text-slate-600 mb-1.5">RDC Member 1</label>
+                                <select 
+                                  id="assignRdcMember1Select"
+                                  name="assignRdcMember1Select"
+                                  value={formData.rdcMember1Id || ''} 
+                                  onChange={(e) => setFormData({ ...formData, rdcMember1Id: e.target.value })} 
+                                  className="w-full px-4 py-2 rounded-[5px] border border-blue-200 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-sm"
+                                >
+                                  <option value="">-- Select RDC Member 1 --</option>
+                                  {rdcMembers
+                                    .filter(m => !formData.rdcMember2Id || m.id !== formData.rdcMember2Id)
+                                    .map(m => <option key={m.id} value={m.id}>{m.name} ({m.email})</option>)}
+                                </select>
+                              </div>
+
+                              <div className="relative">
+                                <label htmlFor="assignRdcMember2Select" className="block text-sm font-medium text-slate-600 mb-1.5">RDC Member 2</label>
+                                <select 
+                                  id="assignRdcMember2Select"
+                                  name="assignRdcMember2Select"
+                                  value={formData.rdcMember2Id || ''} 
+                                  onChange={(e) => setFormData({ ...formData, rdcMember2Id: e.target.value })} 
+                                  className="w-full px-4 py-2 rounded-[5px] border border-blue-200 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-sm"
+                                >
+                                  <option value="">-- Select RDC Member 2 --</option>
+                                  {rdcMembers
+                                    .filter(m => !formData.rdcMember1Id || m.id !== formData.rdcMember1Id)
+                                    .map(m => <option key={m.id} value={m.id}>{m.name} ({m.email})</option>)}
+                                </select>
+                              </div>
                             </div>
                           </div>
                         </div>

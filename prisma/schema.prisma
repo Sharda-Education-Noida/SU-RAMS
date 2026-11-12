@@ -57,7 +57,10 @@ model User {
   school     School?     @relation(fields: [schoolId], references: [id])
   department Department? @relation(fields: [departmentId], references: [id])
 
-  assignedScholars SupervisorAssignment[]
+  assignedScholars     SupervisorAssignment[]
+  coSupervisedScholars SupervisorAssignment[] @relation("CoSupervisorAssignments")
+  rdcMember1Scholars   SupervisorAssignment[] @relation("RdcMember1Assignments")
+  rdcMember2Scholars   SupervisorAssignment[] @relation("RdcMember2Assignments")
   auditLogs        AuditLog[]
 
   verifiedMatriculations ScholarVerification[]
@@ -148,6 +151,10 @@ model Scholar {
   approvedBy           String?
   approvedAt           DateTime?
   matriculationRemarks String?
+  passCredit               Int?
+  cgpa                     Float?
+  courseWorkVerifiedByVc   Boolean   @default(false)
+  courseWorkVerifiedByVcAt DateTime?
 
   undertaking   Undertaking?
   verifications ScholarVerification[]
@@ -191,17 +198,23 @@ model ScholarVerification {
 }
 
 model SupervisorAssignment {
-  id           String    @id @default(cuid())
-  scholarId    String    @unique
-  supervisorId String
-  assignedById String?
-  assignedAt   DateTime?
-  status       String    @default("ASSIGNED")
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  id             String    @id @default(cuid())
+  scholarId      String    @unique
+  supervisorId   String
+  coSupervisorId String?
+  rdcMember1Id   String?
+  rdcMember2Id   String?
+  assignedById   String?
+  assignedAt     DateTime?
+  status         String    @default("ASSIGNED")
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 
-  scholar    Scholar @relation(fields: [scholarId], references: [id], onDelete: Cascade)
-  supervisor User    @relation(fields: [supervisorId], references: [id])
+  scholar      Scholar @relation(fields: [scholarId], references: [id], onDelete: Cascade)
+  supervisor   User    @relation(fields: [supervisorId], references: [id])
+  coSupervisor User?   @relation("CoSupervisorAssignments", fields: [coSupervisorId], references: [id])
+  rdcMember1   User?   @relation("RdcMember1Assignments", fields: [rdcMember1Id], references: [id])
+  rdcMember2   User?   @relation("RdcMember2Assignments", fields: [rdcMember2Id], references: [id])
 }
 
 model ScholarCourse {

@@ -106,6 +106,7 @@ export const SCHOLAR_STATUSES = [
 ];
 
 export const PHD_PROGRESS_STATUSES = [
+  { value: "NA", label: "N/A" },
   { value: "WITHDRAW", label: "Withdraw" },
   { value: "THESIS_SUBMITTED", label: "Thesis Submitted" },
   { value: "AWARDED", label: "Awarded" },
