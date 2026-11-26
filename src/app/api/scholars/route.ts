@@ -30,16 +30,19 @@ export async function GET(req: NextRequest) {
   if (!user) return NextResponse.json({ error: 'User not found' }, { status: 404 });
 
   let whereClause = {};
+  const roleName = user.role.name;
+  const schoolId = user.schoolId || (auth.schoolId as string);
+  const departmentId = user.departmentId || (auth.departmentId as string);
 
-  if (user.role.name === 'COORDINATOR' || user.role.name === 'DEAN') {
-    if (user.schoolId) whereClause = { schoolId: user.schoolId };
+  if (roleName === 'COORDINATOR' || roleName === 'DEAN') {
+    if (schoolId) whereClause = { schoolId };
     else whereClause = { id: 'none' }; // Prevent fetching all if schoolId is unexpectedly missing
-  } else if (user.role.name === 'HOD') {
-    if (user.departmentId) whereClause = { departmentId: user.departmentId };
+  } else if (roleName === 'HOD') {
+    if (departmentId) whereClause = { departmentId };
     else whereClause = { id: 'none' };
-  } else if (user.role.name === 'SUPERVISOR') {
+  } else if (roleName === 'SUPERVISOR') {
     whereClause = { supervisor: { supervisorId: user.id } };
-  } else if (user.role.name === 'SCHOLAR' || user.role.name === 'STUDENT') {
+  } else if (roleName === 'SCHOLAR' || roleName === 'STUDENT') {
     whereClause = { email: user.email };
   } else {
     whereClause = {};

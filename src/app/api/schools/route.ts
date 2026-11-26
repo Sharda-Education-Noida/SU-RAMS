@@ -20,7 +20,21 @@ export async function GET(req: NextRequest) {
   const auth = await checkAuth(req);
   if (!auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
+  const roleName = auth.role as string;
+  let where: any = {};
+  if (roleName === 'HOD') {
+    let hodSchoolId = auth.schoolId as string | undefined;
+    if (!hodSchoolId && auth.departmentId) {
+      const dept = await prisma.department.findUnique({ where: { id: auth.departmentId as string }, select: { schoolId: true } });
+      hodSchoolId = dept?.schoolId;
+    }
+    if (hodSchoolId) where = { id: hodSchoolId };
+  } else if ((roleName === 'DEAN' || roleName === 'COORDINATOR') && auth.schoolId) {
+    where = { id: auth.schoolId as string };
+  }
+
   const schools = await prisma.school.findMany({
+    where,
     include: {
       _count: {
         select: { scholars: true, departments: true }

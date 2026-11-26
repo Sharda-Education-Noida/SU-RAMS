@@ -24,7 +24,7 @@ export async function GET(req: NextRequest) {
   const PRE_PHD_CODES = ['PHD101', 'PHD601', 'PHD602', 'PHD211', 'PHD620'];
 
   let whereClause: any = {};
-  if (auth.role === 'COORDINATOR' && auth.schoolId) {
+  if ((auth.role === 'COORDINATOR' || auth.role === 'DEAN') && auth.schoolId) {
     whereClause = {
       OR: [
         { department: { schoolId: auth.schoolId } },

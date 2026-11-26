@@ -17,7 +17,7 @@ export async function GET(request: NextRequest) {
     // Always trust DB as source of truth to avoid stale JWT bugs
     const user = await prisma.user.findUnique({
       where: { id: payload.id as string },
-      select: { id: true, name: true, email: true, role: true, schoolId: true }
+      select: { id: true, name: true, email: true, role: true, schoolId: true, departmentId: true }
     });
 
     if (!user) return NextResponse.json({ error: 'User not found' }, { status: 404 });
@@ -304,10 +304,25 @@ export async function GET(request: NextRequest) {
     let supervisors = await prisma.user.count({ where: { role: { name: 'SUPERVISOR' } } });
     let scholars = await prisma.scholar.count();
 
-    if (roleName === 'COORDINATOR' && schoolId) {
+    if ((roleName === 'COORDINATOR' || roleName === 'DEAN') && schoolId) {
       departments = await prisma.department.count({ where: { schoolId: schoolId as string } });
       courses = await prisma.course.count({ where: { department: { schoolId: schoolId as string } } });
       scholars = await prisma.scholar.count({ where: { schoolId: schoolId as string } });
+      supervisors = await prisma.user.count({ 
+        where: { 
+          role: { name: 'SUPERVISOR' },
+          schoolId: schoolId as string 
+        } 
+      });
+    } else if (roleName === 'HOD' && user.departmentId) {
+      courses = await prisma.course.count({ where: { departmentId: user.departmentId as string } });
+      scholars = await prisma.scholar.count({ where: { departmentId: user.departmentId as string } });
+      supervisors = await prisma.user.count({ 
+        where: { 
+          role: { name: 'SUPERVISOR' },
+          departmentId: user.departmentId as string 
+        } 
+      });
     }
 
     if (roleName === 'SUPERVISOR') {
@@ -316,10 +331,17 @@ export async function GET(request: NextRequest) {
 
     let stats = [];
 
-    if (roleName === 'COORDINATOR') {
+    if (roleName === 'COORDINATOR' || roleName === 'DEAN') {
       stats = [
-        { label: 'Total Departments', value: departments, change: 0, icon: 'Briefcase' },
+        { label: 'Departments', value: departments, change: 0, icon: 'Briefcase' },
         { label: 'Courses', value: courses, change: 0, icon: 'BookOpen' },
+        { label: 'Supervisors', value: supervisors, change: 0, icon: 'UserCheck' },
+        { label: 'Ph.D. Scholars', value: scholars, change: 0, icon: 'GraduationCap' },
+      ];
+    } else if (roleName === 'HOD') {
+      stats = [
+        { label: 'Courses', value: courses, change: 0, icon: 'BookOpen' },
+        { label: 'Supervisors', value: supervisors, change: 0, icon: 'UserCheck' },
         { label: 'Ph.D. Scholars', value: scholars, change: 0, icon: 'GraduationCap' },
       ];
     } else if (roleName === 'SUPERVISOR') {
@@ -336,13 +358,31 @@ export async function GET(request: NextRequest) {
       ];
     }
 
+    let recentScholarsWhere: any = {};
+    if ((roleName === 'COORDINATOR' || roleName === 'DEAN') && schoolId) {
+      recentScholarsWhere = { schoolId: schoolId as string };
+    } else if (roleName === 'HOD' && user.departmentId) {
+      recentScholarsWhere = { departmentId: user.departmentId as string };
+    } else if (roleName === 'SUPERVISOR') {
+      recentScholarsWhere = { supervisor: { supervisorId: user.id } };
+    }
+
     const recentScholars = await prisma.scholar.findMany({
+      where: recentScholarsWhere,
       take: 5,
       orderBy: { createdAt: 'desc' },
       include: { department: true }
     });
 
+    let recentUsersWhere: any = {};
+    if ((roleName === 'COORDINATOR' || roleName === 'DEAN') && schoolId) {
+      recentUsersWhere = { schoolId: schoolId as string };
+    } else if (roleName === 'HOD' && user.departmentId) {
+      recentUsersWhere = { departmentId: user.departmentId as string };
+    }
+
     const recentUsers = await prisma.user.findMany({
+      where: recentUsersWhere,
       take: 5,
       orderBy: { createdAt: 'desc' },
       include: { role: true }
@@ -358,8 +398,100 @@ export async function GET(request: NextRequest) {
       stats.unshift({ label: 'Pending Approvals', value: pendingVerifications, change: 0, icon: 'BookOpen' });
     }
 
+    // School-wise scholars distribution analytics for VC, RDC_ADMIN, SUPER_ADMIN, ADMIN
+    let schoolScholarStats: any[] = [];
+    const isAnalyticsViewer = ['VC', 'RDC_ADMIN', 'SUPER_ADMIN', 'ADMIN'].includes(roleName);
+
+    if (isAnalyticsViewer) {
+      const schoolsList = await prisma.school.findMany({
+        where: { status: 'ACTIVE' },
+        select: {
+          id: true,
+          schoolCode: true,
+          schoolName: true,
+        },
+        orderBy: { schoolCode: 'asc' }
+      });
+
+      const scholarsList = await prisma.scholar.findMany({
+        select: {
+          id: true,
+          schoolId: true,
+          status: true,
+          documents: {
+            where: { documentType: 'AWARD' },
+            select: { remarks: true },
+            take: 1
+          }
+        }
+      });
+
+      const schoolStatsMap: Record<string, {
+        schoolId: string;
+        schoolCode: string;
+        schoolName: string;
+        total: number;
+        byStatus: Record<string, number>;
+      }> = {};
+
+      for (const s of schoolsList) {
+        schoolStatsMap[s.id] = {
+          schoolId: s.id,
+          schoolCode: s.schoolCode,
+          schoolName: s.schoolName,
+          total: 0,
+          byStatus: {
+            ALL: 0,
+            ACTIVE: 0,
+            THESIS_SUBMITTED: 0,
+            AWARDED: 0,
+            WITHDRAW: 0,
+            INACTIVE: 0,
+          }
+        };
+      }
+
+      for (const sc of scholarsList) {
+        if (!sc.schoolId || !schoolStatsMap[sc.schoolId]) continue;
+
+        let awardData: any = null;
+        if (sc.documents && sc.documents[0]?.remarks) {
+          try {
+            awardData = JSON.parse(sc.documents[0].remarks);
+          } catch {
+            awardData = null;
+          }
+        }
+
+        const pStatus = awardData?.phdStatus || awardData?.progressStatus;
+        let category = 'ACTIVE';
+
+        if (pStatus === 'AWARDED' || sc.status === 'AWARDED') {
+          category = 'AWARDED';
+        } else if (pStatus === 'THESIS_SUBMITTED') {
+          category = 'THESIS_SUBMITTED';
+        } else if (pStatus === 'WITHDRAW' || sc.status === 'WITHDRAW' || sc.status === 'WITHDRAWN') {
+          category = 'WITHDRAW';
+        } else if (sc.status === 'INACTIVE' || pStatus === 'INACTIVE') {
+          category = 'INACTIVE';
+        } else {
+          category = 'ACTIVE';
+        }
+
+        const entry = schoolStatsMap[sc.schoolId];
+        entry.total += 1;
+        entry.byStatus.ALL += 1;
+        entry.byStatus[category] = (entry.byStatus[category] || 0) + 1;
+      }
+
+      schoolScholarStats = Object.values(schoolStatsMap);
+    }
+
     return NextResponse.json({
       name: user.name || 'User',
+      role: roleName,
+      canViewAnalytics: isAnalyticsViewer,
+      schoolScholarStats: isAnalyticsViewer ? schoolScholarStats : undefined,
       stats,
       recentScholars,
       recentUsers: stripSensitiveUserData(recentUsers)

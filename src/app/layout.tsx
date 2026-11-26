@@ -12,7 +12,9 @@ export const metadata: Metadata = {
   title: "SU-RAMS Admin Panel",
   description: "Sharda University Ph.D. Management System",
   icons: {
-    icon: "/favi-icon.png",
+    icon: [{ url: "/favi-icon.png", type: "image/png" }],
+    shortcut: "/favi-icon.png",
+    apple: "/favi-icon.png",
   },
 };
 

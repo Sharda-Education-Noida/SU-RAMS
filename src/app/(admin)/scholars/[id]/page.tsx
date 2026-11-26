@@ -17,7 +17,8 @@ import {
   ChevronRight,
   GraduationCap,
   AlertCircle,
-  Award
+  Award,
+  Lock
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useLayoutStore } from '@/store/useLayoutStore';
@@ -350,9 +351,16 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!['SUPER_ADMIN', 'ADMIN', 'RDC_ADMIN', 'COORDINATOR'].includes(currentUser?.rawRole)) {
-      toast.error('You do not have permission to edit scholar profiles.');
-      return;
+    if (isNew) {
+      if (!['SUPER_ADMIN', 'ADMIN', 'RDC_ADMIN', 'COORDINATOR'].includes(currentUser?.rawRole)) {
+        toast.error('You do not have permission to add scholars.');
+        return;
+      }
+    } else {
+      if (!['SUPER_ADMIN', 'ADMIN', 'RDC_ADMIN'].includes(currentUser?.rawRole)) {
+        toast.error('Only RDC Admin or Super Admin can update scholar profiles.');
+        return;
+      }
     }
     if (!formData.scholarId || !formData.enrollmentNumber || !formData.firstName || !formData.lastName || !formData.email || !formData.schoolId || !formData.departmentId) {
       toast.error('Please fill all required fields');
@@ -388,7 +396,9 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
     }
   };
 
-  const canEditProfile = !isScholar && ['SUPER_ADMIN', 'ADMIN', 'RDC_ADMIN', 'COORDINATOR'].includes(currentUser?.rawRole);
+  const canEditProfile = isNew
+    ? (!isScholar && ['SUPER_ADMIN', 'ADMIN', 'RDC_ADMIN', 'COORDINATOR'].includes(currentUser?.rawRole))
+    : (!isScholar && ['SUPER_ADMIN', 'ADMIN', 'RDC_ADMIN'].includes(currentUser?.rawRole));
   const isRdcMember = !isScholar && ['SUPER_ADMIN', 'ADMIN', 'VC', 'RDC_ADMIN', 'DEAN_RESEARCH'].includes(currentUser?.rawRole);
 
   const hasSupervisor = Boolean(formData.supervisorId || scholarDetails?.supervisor);
@@ -557,6 +567,14 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
                         Verify as RDC Admin
                       </button>
                     )}
+                  </div>
+                )}
+                
+                {/* Read-Only Notice for Existing Scholar */}
+                {!isNew && !canEditProfile && !isScholar && (
+                  <div className="p-3.5 rounded-[5px] bg-slate-50 border border-slate-200 flex items-center gap-2.5 text-xs text-slate-600">
+                    <Lock className="w-4 h-4 text-slate-400 shrink-0" />
+                    <span>This scholar profile is read-only. Updates and changes can only be made by RDC Admin or Super Admin.</span>
                   </div>
                 )}
                 
@@ -844,7 +862,9 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
                     {/* Supervisor Assignment */}
                     {(() => {
                       const currentScholar = scholarDetails;
-                      const canAssign = ['SUPER_ADMIN', 'ADMIN', 'RDC_ADMIN', 'COORDINATOR'].includes(currentUser?.rawRole);
+                      const canAssign = isNew
+                        ? ['SUPER_ADMIN', 'ADMIN', 'RDC_ADMIN', 'COORDINATOR'].includes(currentUser?.rawRole)
+                        : ['SUPER_ADMIN', 'ADMIN', 'RDC_ADMIN'].includes(currentUser?.rawRole);
 
                       const currentCourseId = formData.courseIds?.[0];
                       const currentCourse = courses.find(c => c.id === currentCourseId);
@@ -898,13 +918,13 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
                                   </div>
                                 </div>
                                 <div>
-                                  <label className="block text-xs font-medium text-slate-500 mb-1">RDC Member 1</label>
+                                  <label className="block text-xs font-medium text-slate-500 mb-1">DRC Member 1</label>
                                   <div className="text-sm font-medium text-slate-800">
                                     {currentRdcMember1 ? `${currentRdcMember1.name} (${currentRdcMember1.email})` : 'Not assigned'}
                                   </div>
                                 </div>
                                 <div>
-                                  <label className="block text-xs font-medium text-slate-500 mb-1">RDC Member 2</label>
+                                  <label className="block text-xs font-medium text-slate-500 mb-1">DRC Member 2</label>
                                   <div className="text-sm font-medium text-slate-800">
                                     {currentRdcMember2 ? `${currentRdcMember2.name} (${currentRdcMember2.email})` : 'Not assigned'}
                                   </div>
@@ -995,7 +1015,7 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
                               </div>
 
                               <div className="relative">
-                                <label htmlFor="assignRdcMember1Select" className="block text-sm font-medium text-slate-600 mb-1.5">RDC Member 1</label>
+                                <label htmlFor="assignRdcMember1Select" className="block text-sm font-medium text-slate-600 mb-1.5">DRC Member 1</label>
                                 <select 
                                   id="assignRdcMember1Select"
                                   name="assignRdcMember1Select"
@@ -1003,7 +1023,7 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
                                   onChange={(e) => setFormData({ ...formData, rdcMember1Id: e.target.value })} 
                                   className="w-full px-4 py-2 rounded-[5px] border border-blue-200 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-sm"
                                 >
-                                  <option value="">-- Select RDC Member 1 --</option>
+                                  <option value="">-- Select DRC Member 1 --</option>
                                   {rdcMembers
                                     .filter(m => !formData.rdcMember2Id || m.id !== formData.rdcMember2Id)
                                     .map(m => <option key={m.id} value={m.id}>{m.name} ({m.email})</option>)}
@@ -1011,7 +1031,7 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
                               </div>
 
                               <div className="relative">
-                                <label htmlFor="assignRdcMember2Select" className="block text-sm font-medium text-slate-600 mb-1.5">RDC Member 2</label>
+                                <label htmlFor="assignRdcMember2Select" className="block text-sm font-medium text-slate-600 mb-1.5">DRC Member 2</label>
                                 <select 
                                   id="assignRdcMember2Select"
                                   name="assignRdcMember2Select"
@@ -1019,7 +1039,7 @@ export default function ScholarDetailsPage({ params }: { params: Promise<{ id: s
                                   onChange={(e) => setFormData({ ...formData, rdcMember2Id: e.target.value })} 
                                   className="w-full px-4 py-2 rounded-[5px] border border-blue-200 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-sm"
                                 >
-                                  <option value="">-- Select RDC Member 2 --</option>
+                                  <option value="">-- Select DRC Member 2 --</option>
                                   {rdcMembers
                                     .filter(m => !formData.rdcMember1Id || m.id !== formData.rdcMember1Id)
                                     .map(m => <option key={m.id} value={m.id}>{m.name} ({m.email})</option>)}

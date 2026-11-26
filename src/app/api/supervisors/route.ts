@@ -49,7 +49,7 @@ export async function GET(req: NextRequest) {
     }),
     prisma.user.findMany({
       where: {
-        role: { name: 'RDC_MEMBER' }
+        role: { name: { in: ['RDC_MEMBER', 'DRC_MEMBER'] } }
       },
       orderBy: { createdAt: 'desc' }
     })
@@ -58,6 +58,7 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     supervisors: stripSensitiveUserData(supervisors),
     coSupervisors: stripSensitiveUserData(coSupervisors),
-    rdcMembers: stripSensitiveUserData(rdcMembers)
+    rdcMembers: stripSensitiveUserData(rdcMembers),
+    drcMembers: stripSensitiveUserData(rdcMembers)
   });
 }

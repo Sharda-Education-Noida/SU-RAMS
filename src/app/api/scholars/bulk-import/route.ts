@@ -84,7 +84,15 @@ export async function POST(req: NextRequest) {
           s.schoolName.toLowerCase().includes(rawSchool.toLowerCase())
       );
 
-      if (!matchedSchool && schools.length > 0) {
+      let matchedDept: any = undefined;
+      if (auth.role === 'HOD' && auth.departmentId) {
+        matchedDept = departments.find((d) => d.id === auth.departmentId);
+        if (matchedDept?.schoolId) {
+          matchedSchool = schools.find((s) => s.id === matchedDept.schoolId);
+        }
+      } else if ((auth.role === 'DEAN' || auth.role === 'COORDINATOR') && auth.schoolId) {
+        matchedSchool = schools.find((s) => s.id === auth.schoolId);
+      } else if (!matchedSchool && schools.length > 0) {
         matchedSchool = schools[0];
       }
 
@@ -96,13 +104,15 @@ export async function POST(req: NextRequest) {
 
       // Resolve Department
       const rawDept = row["department"] || row["departmentid"] || row["dept"] || row["departmentcode"] || row["departmentname"] || "";
-      let matchedDept = departments.find(
-        (d) =>
-          d.schoolId === matchedSchool?.id &&
-          (d.id === rawDept ||
-            d.departmentCode.toLowerCase() === rawDept.toLowerCase() ||
-            d.departmentName.toLowerCase().includes(rawDept.toLowerCase()))
-      );
+      if (!matchedDept) {
+        matchedDept = departments.find(
+          (d) =>
+            d.schoolId === matchedSchool?.id &&
+            (d.id === rawDept ||
+              d.departmentCode.toLowerCase() === rawDept.toLowerCase() ||
+              d.departmentName.toLowerCase().includes(rawDept.toLowerCase()))
+        );
+      }
 
       if (!matchedDept) {
         // Fallback to any department in that school or overall
@@ -127,6 +137,11 @@ export async function POST(req: NextRequest) {
         });
 
         if (existing) {
+          if (!['SUPER_ADMIN', 'ADMIN', 'RDC_ADMIN'].includes(auth.role as string)) {
+            results.failed++;
+            results.errors.push(`Row ${i + 1}: Scholar ${scholarId} already exists. Only RDC Admin or Super Admin can update existing scholars.`);
+            continue;
+          }
           await prisma.scholar.update({
             where: { id: existing.id },
             data: {

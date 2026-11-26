@@ -65,6 +65,30 @@ export async function GET(
     }
   }
 
+  // Role-based scoping: DEAN and COORDINATOR can only view scholars from their own school
+  if (roleName === 'DEAN' || roleName === 'COORDINATOR') {
+    const user = await prisma.user.findUnique({
+      where: { id: auth.id as string },
+      select: { schoolId: true }
+    });
+    const userSchoolId = user?.schoolId || (auth.schoolId as string);
+    if (userSchoolId && scholar.schoolId !== userSchoolId) {
+      return NextResponse.json({ error: "Forbidden: You can only view scholars from your own school." }, { status: 403 });
+    }
+  }
+
+  // Role-based scoping: HOD can only view scholars from their own department
+  if (roleName === 'HOD') {
+    const user = await prisma.user.findUnique({
+      where: { id: auth.id as string },
+      select: { departmentId: true }
+    });
+    const userDepartmentId = user?.departmentId || (auth.departmentId as string);
+    if (userDepartmentId && scholar.departmentId !== userDepartmentId) {
+      return NextResponse.json({ error: "Forbidden: You can only view scholars from your own department." }, { status: 403 });
+    }
+  }
+
   // Construct matriculation payload to match frontend expectations seamlessly
   const matriculation = {
     id: scholar.id, // using scholar id

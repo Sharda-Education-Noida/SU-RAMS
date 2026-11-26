@@ -11,7 +11,7 @@ async function main() {
     { name: 'SUPER_ADMIN', description: 'Complete system access' },
     { name: 'VC', description: 'University-wide read access' },
     { name: 'RDC_ADMIN', description: 'RDC level approval and verification' },
-    { name: 'RDC_MEMBER', description: 'RDC Member for research review and verification' },
+    { name: 'RDC_MEMBER', description: 'DRC Member for research review and verification' },
     { name: 'SUPERVISOR', description: 'Supervisor for PhD students' },
     { name: 'CO_SUPERVISOR', description: 'Co-Supervisor for PhD students' },
     { name: 'DEAN', description: 'Head of a School' },

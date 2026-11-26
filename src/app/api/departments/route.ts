@@ -22,7 +22,9 @@ export async function GET(req: NextRequest) {
   if (!auth) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   let whereClause = {};
-  if (auth.role === 'COORDINATOR' && auth.schoolId) {
+  if (auth.role === 'HOD' && auth.departmentId) {
+    whereClause = { id: auth.departmentId };
+  } else if ((auth.role === 'COORDINATOR' || auth.role === 'DEAN') && auth.schoolId) {
     whereClause = { schoolId: auth.schoolId };
   }
 
@@ -37,7 +39,20 @@ export async function GET(req: NextRequest) {
     orderBy: { createdAt: 'desc' }
   });
 
+  let schoolsWhere: any = {};
+  if (auth.role === 'HOD') {
+    let hodSchoolId = auth.schoolId as string | undefined;
+    if (!hodSchoolId && auth.departmentId) {
+      const dept = await prisma.department.findUnique({ where: { id: auth.departmentId as string }, select: { schoolId: true } });
+      hodSchoolId = dept?.schoolId;
+    }
+    if (hodSchoolId) schoolsWhere = { id: hodSchoolId };
+  } else if ((auth.role === 'COORDINATOR' || auth.role === 'DEAN') && auth.schoolId) {
+    schoolsWhere = { id: auth.schoolId };
+  }
+
   const schools = await prisma.school.findMany({
+    where: schoolsWhere,
     orderBy: { schoolName: 'asc' }
   });
 

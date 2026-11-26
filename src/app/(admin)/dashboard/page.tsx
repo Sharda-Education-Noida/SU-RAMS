@@ -20,6 +20,8 @@ import { formatNumber, timeAgo, formatRoleName } from '@/lib/utils';
 import { useState, useEffect } from 'react';
 import { useLayoutStore } from '@/store/useLayoutStore';
 import Link from 'next/link';
+import SchoolScholarsChart, { SchoolStat } from '@/components/dashboard/SchoolScholarsChart';
+import SchoolScholarsPie3D from '@/components/dashboard/SchoolScholarsPie3D';
 
 const iconMap: Record<string, any> = {
   Building2,
@@ -50,6 +52,9 @@ export default function DashboardPage() {
 
   const [data, setData] = useState<{
     name: string;
+    role?: string;
+    canViewAnalytics?: boolean;
+    schoolScholarStats?: SchoolStat[];
     isScholar?: boolean;
     stats: any[];
     recentScholars?: any[];
@@ -118,6 +123,14 @@ export default function DashboardPage() {
           );
         })}
       </div>
+
+      {/* School-wise Scholars Distribution Pillar Graph & 2D Pie Distribution (Exclusively for VC, RDC Admin, and Super Admin) */}
+      {!data?.isScholar && data?.canViewAnalytics && data?.schoolScholarStats && data.schoolScholarStats.length > 0 && (
+        <>
+          <SchoolScholarsChart data={data.schoolScholarStats} />
+          <SchoolScholarsPie3D data={data.schoolScholarStats} />
+        </>
+      )}
 
       {data?.isScholar ? (
         /* Scholar Specific View: Shows only logged-in scholar's Recent Activities on Left, and Supervisor, Course & Exam Details on Right */

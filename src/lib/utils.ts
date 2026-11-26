@@ -36,6 +36,10 @@ export function timeAgo(date: string): string {
 
 export function formatRoleName(role: string): string {
   if (!role) return '';
+  const upper = role.toUpperCase();
+  if (upper === 'RDC_MEMBER' || upper === 'RDC MEMBER' || upper === 'DRC_MEMBER' || upper === 'DRC MEMBER') {
+    return 'DRC Member';
+  }
   return role
     .split('_')
     .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())

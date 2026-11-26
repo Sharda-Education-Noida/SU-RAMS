@@ -19,13 +19,36 @@ async function checkAuth(req: NextRequest) {
 
 export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await checkAuth(req);
-  if (!auth || !['SUPER_ADMIN', 'ADMIN', 'RDC_ADMIN', 'COORDINATOR', 'VC'].includes(auth.role as string)) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  if (!auth) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
+  const role = auth.role as string;
+  const isSuperOrRdcAdmin = ['SUPER_ADMIN', 'ADMIN', 'RDC_ADMIN'].includes(role);
+  const isVc = role === 'VC';
+
+  if (!isSuperOrRdcAdmin && !isVc) {
+    return NextResponse.json({ error: 'Forbidden: Only RDC Admin or Super Admin can update scholar details.' }, { status: 403 });
   }
 
   try {
     const { id } = await params;
     const data = await req.json();
+
+    // If VC, only allow courseWorkVerifiedByVc verification
+    if (isVc && !isSuperOrRdcAdmin) {
+      if (data.courseWorkVerifiedByVc === undefined) {
+        return NextResponse.json({ error: 'Forbidden: Only RDC Admin or Super Admin can update scholar details.' }, { status: 403 });
+      }
+      const updatedScholar = await prisma.scholar.update({
+        where: { id },
+        data: {
+          courseWorkVerifiedByVc: Boolean(data.courseWorkVerifiedByVc),
+          courseWorkVerifiedByVcAt: data.courseWorkVerifiedByVc ? new Date() : null
+        }
+      });
+      return NextResponse.json({ message: 'Course work verified by VC', scholar: updatedScholar });
+    }
     const { 
       scholarId, enrollmentNumber, firstName, lastName, email, phone, country, state, religion, category, isEws,
       dateOfBirth, gender, address, schoolId, departmentId, program, status,
@@ -199,7 +222,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     if (supervisorId !== undefined) {
       if (supervisorId === "") {
         if (coSupervisorId || rdcMember1Id || rdcMember2Id) {
-          return NextResponse.json({ error: 'Please select a Supervisor before assigning Co-Supervisor or RDC Members' }, { status: 400 });
+          return NextResponse.json({ error: 'Please select a Supervisor before assigning Co-Supervisor or DRC Members' }, { status: 400 });
         }
         await prisma.supervisorAssignment.deleteMany({ where: { scholarId: id } });
       } else {
@@ -215,20 +238,20 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
 
         let safeRdcMember1Id: string | null = null;
         if (rdcMember1Id) {
-          const r1Val = validateId(rdcMember1Id, 'RDC Member 1 ID');
+          const r1Val = validateId(rdcMember1Id, 'DRC Member 1 ID');
           if (!r1Val.isValid) return NextResponse.json({ error: r1Val.error }, { status: 400 });
           safeRdcMember1Id = r1Val.value!;
         }
 
         let safeRdcMember2Id: string | null = null;
         if (rdcMember2Id) {
-          const r2Val = validateId(rdcMember2Id, 'RDC Member 2 ID');
+          const r2Val = validateId(rdcMember2Id, 'DRC Member 2 ID');
           if (!r2Val.isValid) return NextResponse.json({ error: r2Val.error }, { status: 400 });
           safeRdcMember2Id = r2Val.value!;
         }
 
         if (safeRdcMember1Id && safeRdcMember2Id && safeRdcMember1Id === safeRdcMember2Id) {
-          return NextResponse.json({ error: 'RDC Member 1 and RDC Member 2 must be different users' }, { status: 400 });
+          return NextResponse.json({ error: 'DRC Member 1 and DRC Member 2 must be different users' }, { status: 400 });
         }
 
         await prisma.supervisorAssignment.upsert({
@@ -310,8 +333,8 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
 
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await checkAuth(req);
-  if (!auth || !['SUPER_ADMIN', 'ADMIN', 'RDC_ADMIN', 'COORDINATOR'].includes(auth.role as string)) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  if (!auth || !['SUPER_ADMIN', 'ADMIN', 'RDC_ADMIN'].includes(auth.role as string)) {
+    return NextResponse.json({ error: 'Forbidden: Only RDC Admin or Super Admin can delete scholars.' }, { status: 403 });
   }
 
   try {
@@ -352,6 +375,30 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     if (roleName === 'SCHOLAR' || roleName === 'STUDENT') {
       if (scholar.email !== auth.email) {
         return NextResponse.json({ error: 'Forbidden: You cannot access other scholars\' records.' }, { status: 403 });
+      }
+    }
+
+    // Role-based scoping: DEAN and COORDINATOR can only view scholars from their own school
+    if (roleName === 'DEAN' || roleName === 'COORDINATOR') {
+      const user = await prisma.user.findUnique({
+        where: { id: auth.id as string },
+        select: { schoolId: true }
+      });
+      const userSchoolId = user?.schoolId || (auth.schoolId as string);
+      if (userSchoolId && scholar.schoolId !== userSchoolId) {
+        return NextResponse.json({ error: 'Forbidden: You can only view scholars from your own school.' }, { status: 403 });
+      }
+    }
+
+    // Role-based scoping: HOD can only view scholars from their own department
+    if (roleName === 'HOD') {
+      const user = await prisma.user.findUnique({
+        where: { id: auth.id as string },
+        select: { departmentId: true }
+      });
+      const userDepartmentId = user?.departmentId || (auth.departmentId as string);
+      if (userDepartmentId && scholar.departmentId !== userDepartmentId) {
+        return NextResponse.json({ error: 'Forbidden: You can only view scholars from your own department.' }, { status: 403 });
       }
     }
 

@@ -39,6 +39,41 @@ export async function GET(
 
   try {
     const { id } = await params;
+
+    const scholar = await prisma.scholar.findUnique({ where: { id }, select: { email: true, schoolId: true, departmentId: true } });
+    if (!scholar) return NextResponse.json({ error: "Scholar not found" }, { status: 404 });
+
+    const roleName = auth.role as string;
+    if (roleName === 'SCHOLAR' || roleName === 'STUDENT') {
+      if (scholar.email !== auth.email) {
+        return NextResponse.json({ error: "Forbidden: You cannot access other scholars' progress reports." }, { status: 403 });
+      }
+    }
+
+    // Role-based scoping: DEAN and COORDINATOR can only view scholars from their own school
+    if (roleName === 'DEAN' || roleName === 'COORDINATOR') {
+      const user = await prisma.user.findUnique({
+        where: { id: auth.id as string },
+        select: { schoolId: true }
+      });
+      const userSchoolId = user?.schoolId || (auth.schoolId as string);
+      if (userSchoolId && scholar.schoolId !== userSchoolId) {
+        return NextResponse.json({ error: "Forbidden: You can only view scholars from your own school." }, { status: 403 });
+      }
+    }
+
+    // Role-based scoping: HOD can only view scholars from their own department
+    if (roleName === 'HOD') {
+      const user = await prisma.user.findUnique({
+        where: { id: auth.id as string },
+        select: { departmentId: true }
+      });
+      const userDepartmentId = user?.departmentId || (auth.departmentId as string);
+      if (userDepartmentId && scholar.departmentId !== userDepartmentId) {
+        return NextResponse.json({ error: "Forbidden: You can only view scholars from your own department." }, { status: 403 });
+      }
+    }
+
     const reports = await prisma.scholarDocument.findMany({
       where: {
         scholarId: id,
